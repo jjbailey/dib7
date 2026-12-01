@@ -16,8 +16,8 @@ case "${1:-}" in
     *) echo "unknown option: $1" >&2; exit 2 ;;
 esac
 
-build_dir="${DIB_BUILD_DIR:?DIB_BUILD_DIR is required}"
-dib_tmp="${DIB_TMP_DIR:-${TMPDIR:-/tmp}/dib_}"
+build_dir="$(realpath -m -- "${DIB_BUILD_DIR:?DIB_BUILD_DIR is required}")"
+dib_tmp="$(realpath -m -- "${DIB_TMP_DIR:-${TMPDIR:-/tmp}/dib_}")"
 dib_tmp_root="${dib_tmp%/dib_}"
 if [ "$dib_tmp_root" = "$dib_tmp" ] ; then
     dib_tmp_root="$(dirname -- "$dib_tmp")"
@@ -62,43 +62,88 @@ while IFS= read -r mount_point; do
     [ -z "$mount_point" ] || run umount -l "$mount_point"
 done <<< "$mount_points"
 
-run_best_effort find "$dib_tmp_root" -maxdepth 1 -type d \
-    \( -name 'dib_build.*' -o -name 'dib_image.*' \) -exec rm -rf {} +
+# A loop name can belong to another workload. Resolve ownership from its backing
+# file before touching LVM, and keep members of any volume group we leave intact.
+declare -A owned_loops=() protected_loops=()
 
-lvm_loop_devices=""
-for vg in $(vgs --noheadings -o vg_name 2>/dev/null | tr -d ' ' || true); do
-    [ "$vg" = "$vg_name" ] || continue
-    pv_list="$(pvs --noheadings -o pv_name --select "vg_name=$vg" 2>/dev/null | tr -d ' ' || true)"
-    [ -n "$pv_list" ] || continue
-    if echo "$pv_list" | grep -qv '^/dev/\(mapper/\)\?loop'; then
-        continue
+# Inventory probes are best-effort. A failed or partial listing only makes the
+# ownership checks below more conservative: an unlisted loop is never treated
+# as owned, and an unlisted or "[unknown]" PV keeps its volume group intact.
+probe()
+{
+    local output
+    if ! output="$("$@" 2>/dev/null)"; then
+        echo "warning: '$*' failed; using whatever it listed" >&2
     fi
-    run_best_effort vgchange -an "$vg"
-    run_best_effort vgremove -f "$vg"
-    for pv in $pv_list; do
-        run_best_effort pvremove -ff -y "$pv"
-        pv_name="${pv##*/}"
-        pv_name="${pv_name%%p[0-9]*}"
-        lvm_loop_devices="$lvm_loop_devices /dev/$pv_name"
-    done
-done
+    printf '%s\n' "$output"
+}
 
-loop_devices="$(losetup -l --noheadings -O NAME,BACK-FILE 2>/dev/null | while read -r dev back; do
+loop_devices="$(probe losetup -l --noheadings -O NAME,BACK-FILE)"
+while read -r dev back; do
+    [[ $dev =~ ^/dev/loop[0-9]+$ && $back == /* ]] || continue
     back="${back% (deleted)}"
     case "$back" in
-        "$build_dir"/*|"$dib_tmp"*) echo "$dev" ;;
-        *) case " $lvm_loop_devices " in *" $dev "*) echo "$dev" ;; esac ;;
+        "$build_dir"/*|"$dib_tmp"*) owned_loops["$dev"]=1 ;;
     esac
-done || true)"
+done <<< "$loop_devices"
 
-while IFS= read -r loop_dev; do
-    [ -z "$loop_dev" ] && continue
+if ((${#owned_loops[@]})) || vgs "$vg_name" >/dev/null 2>&1; then
+    pv_inventory="$(probe pvs --noheadings --separator '|' -o pv_name,vg_name)"
+    candidate_pvs=() candidate_loops=()
+    candidate_owned=1
+    while IFS='|' read -r pv vg; do
+        pv="${pv//[[:space:]]/}"
+        vg="${vg//[[:space:]]/}"
+        [ -n "$vg" ] || continue
+        if [[ $pv =~ ^/dev/(mapper/)?(loop[0-9]+)(p[0-9]+)?$ ]]; then
+            loop_dev="/dev/${BASH_REMATCH[2]}"
+        else
+            loop_dev=""
+        fi
+        if [ "$vg" = "$vg_name" ]; then
+            candidate_pvs+=("$pv")
+            if [[ -n $loop_dev && ${owned_loops[$loop_dev]:-} ]]; then
+                candidate_loops+=("$loop_dev")
+            else
+                candidate_owned=0
+            fi
+        elif [[ -n $loop_dev && ${owned_loops[$loop_dev]:-} ]]; then
+            protected_loops["$loop_dev"]=1
+        fi
+    done <<< "$pv_inventory"
+
+    if ((${#candidate_pvs[@]})); then
+        if ((candidate_owned)) && run vgchange -an "$vg_name" && run vgremove -f "$vg_name"; then
+            for pv in "${candidate_pvs[@]}"; do
+                run_best_effort pvremove -ff -y "$pv"
+            done
+        else
+            for loop_dev in "${candidate_loops[@]}"; do
+                protected_loops["$loop_dev"]=1
+            done
+            if ! ((candidate_owned)); then
+                # Not provably ours (for example, a build that used another
+                # TMP_DIR), so leave it. Say so: an LVM build fails while it exists.
+                printf "warning: leaving volume group '%s' (PVs: %s): not every PV is a loop backed by %s or %s*\n" \
+                    "$vg_name" "${candidate_pvs[*]}" "$build_dir" "$dib_tmp" >&2
+                printf "warning: an LVM image build will fail until '%s' is removed by hand\n" "$vg_name" >&2
+            fi
+        fi
+    fi
+fi
+
+if ((${#protected_loops[@]})); then
+    printf 'DIB loop devices still belong to a volume group left intact: %s\n' "${!protected_loops[*]}" >&2
+    exit 1
+fi
+
+for loop_dev in "${!owned_loops[@]}"; do
     loop_name="${loop_dev##*/}"
     for dm_name in $(dmsetup ls 2>/dev/null | awk -v prefix="${loop_name}p" '$1 ~ "^" prefix "[0-9]+$" { print $1 }' || true); do
         run_best_effort dmsetup remove "$dm_name"
     done
-done <<< "$loop_devices"
+    run_best_effort losetup -d "$loop_dev"
+done
 
-while IFS= read -r loop_dev; do
-    [ -z "$loop_dev" ] || run_best_effort losetup -d "$loop_dev"
-done <<< "$loop_devices"
+run_best_effort find "$dib_tmp_root" -maxdepth 1 -type d \
+    \( -name 'dib_build.*' -o -name 'dib_image.*' \) -exec rm -rf {} +

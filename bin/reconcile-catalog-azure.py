@@ -15,6 +15,8 @@ from azure.mgmt.compute import ComputeManagementClient
 from azure.mgmt.core.tools import parse_resource_id
 
 from reconcile_catalog_common import (
+    default_catalog_path,
+    default_vault_path,
     read_snapshot,
     read_vault,
     reconcile,
@@ -61,13 +63,12 @@ def azure_credential(subscription, vault_file):
     return DefaultAzureCredential()
 
 def main():
-    repo_dir = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path,
-                        default=repo_dir / "catalogs/image-catalog.json")
+                        default=default_catalog_path())
     parser.add_argument("--subscription", "--project", dest="subscription",
                         help="only reconcile this Azure subscription ID")
-    parser.add_argument("--vault-file", type=Path, default=repo_dir / "vaults/azure.yml",
+    parser.add_argument("--vault-file", type=Path, default=default_vault_path("azure.yml"),
                         help="encrypted vault holding azure_projects service principals")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")

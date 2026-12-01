@@ -1,0 +1,22 @@
+#!/bin/bash
+# 99-dnf-conf-restore
+# vim: set tabstop=4 shiftwidth=4 expandtab:
+
+if [ ${DIB_DEBUG_TRACE:-0} -gt 0 ]; then
+    set -x
+fi
+set -eu
+set -o pipefail
+
+# pre-install.d/00-dnf-conf sets metadata_expire=0 and best=False so the build
+# always sees fresh metadata and tolerates a missing newest package. Deployed
+# hosts should get Rocky's own defaults, so restore the saved original.
+
+CONF=/etc/dnf/dnf.conf
+
+if [ -f $CONF.dib7-orig ] ; then
+    mv -f $CONF.dib7-orig $CONF
+    echo "99-dnf-conf-restore: restored the original $CONF"
+fi
+
+exit 0

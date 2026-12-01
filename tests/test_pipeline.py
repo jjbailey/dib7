@@ -6,6 +6,7 @@
 
 import copy
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -29,7 +30,7 @@ class AnsibleRegressionTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
 
-    def run_tasks(self, tasks, variables, hosts='localhost', serial=None):
+    def run_tasks(self, tasks, variables, hosts='localhost', serial=None, env=None):
         play = {
             'hosts': 'all', 'gather_facts': False, 'strategy': 'linear',
             # The inline inventory loads no group_vars; vault_dir only
@@ -44,11 +45,103 @@ class AnsibleRegressionTests(unittest.TestCase):
         path.write_text(yaml.safe_dump([play], sort_keys=False))
         return subprocess.run(
             [str(VENV_BIN / 'ansible-playbook'), '-i', hosts + ',', '-c', 'local', str(path)],
-            cwd=ROOT, text=True, capture_output=True, timeout=180,
+            cwd=ROOT, text=True, capture_output=True, timeout=180, env=env,
         )
 
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_gcp_import_uses_and_removes_its_own_config_after_failure(self):
+        caller_config = self.directory / 'existing-gcloud'
+        caller_config.mkdir()
+        credential = caller_config / 'credential'
+        credential.write_text('existing service account')
+        calls = self.directory / 'gcloud-calls'
+        shim = self.directory / 'gcloud'
+        shim.write_text('''#!/bin/bash
+set -eu
+printf '%s|%s\n' "$CLOUDSDK_CONFIG" "$*" >> "$TEST_GCLOUD_CALLS"
+[[ -z $CLOUDSDK_ACTIVE_CONFIG_NAME ]]
+[[ $1 == auth && $2 == activate-service-account ]]
+''')
+        shim.chmod(0o755)
+        env = {**os.environ, 'PATH': f'{self.directory}:{os.environ["PATH"]}',
+               'CLOUDSDK_CONFIG': str(caller_config), 'CLOUDSDK_ACTIVE_CONFIG_NAME': 'existing',
+               'TEST_GCLOUD_CALLS': str(calls)}
+        workflow = copy.deepcopy(tasks_file('import-qcow2-gcp.yml')[0]['tasks'][0])
+        names = {'Create private workspace for gcloud configuration and credentials',
+                 'Write service account key to temp file', 'Activate service account for gcloud commands',
+                 'Check if Compute Image already exists'}
+        workflow['block'] = [task for task in workflow['block'] if task['name'] in names]
+        variables = {'service_account_key': '{}', 'image_name': 'test', 'gcp_project': 'test',
+                     'gcs_bucket': 'test', 'qcow2_file': 'test.qcow2'}
+        self.assert_success(self.run_tasks([workflow], variables, env=env))
+        commands = [line.split('|', 1) for line in calls.read_text().splitlines()]
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(commands[0][1].startswith('auth activate-service-account '))
+        self.assertTrue(commands[1][1].startswith('compute images describe '))
+        config = Path(commands[0][0])
+        self.assertEqual(config, Path(commands[1][0]))
+        self.assertNotEqual(config, caller_config)
+        self.assertFalse(config.exists())
+        self.assertEqual(credential.read_text(), 'existing service account')
+
+    def test_standalone_template_import_updates_ova_catalog_before_deployment(self):
+        vaults = self.directory / 'vaults'
+        vaults.mkdir()
+        (vaults / 'vsphere.yml').write_text('vcenter_hostname: example.test\nvcenter_username: test\nvcenter_password: test\n')
+        ova = self.directory / 'test-base.ova'
+        ova.write_text('new OVA')
+        (self.directory / 'test-base.converted').write_text('build-b\n')
+        digest = hashlib.sha1(ova.read_bytes()).hexdigest()
+        catalog = self.directory / 'catalog.json'
+        old_row = {'logical_name': 'test-base', 'provider': 'vsphere',
+                   'artifact_id': ova.name, 'artifact_type': 'content_library_ova',
+                   'version': 'build-a', 'architecture': 'amd64', 'boot_mode': 'uefi',
+                   'source_build': 'test-base', 'status': 'published', 'ssh_username': 'test',
+                   'scope': {'content_library': 'TestLibrary', 'vcenter': 'legacy'}}
+        catalog.write_text(json.dumps({'schema_version': 1, 'images': [old_row]}))
+        shim = self.directory / 'pwsh'
+        shim.write_text('''#!/bin/bash
+set -eu
+case $1 in
+    --version) exit 0 ;;
+    */import-ova-vsphere.ps1)
+        [[ $6 == -ExpectedOvaSha1 && $7 == "$TEST_OVA_SHA1" ]] ;;
+    */import-ova-vsphere-template.ps1)
+        [[ ${@: -3:1} == -UseExistingLibraryItem && ${@: -2:1} == -ExpectedOvaSha1 && ${@: -1} == "$TEST_OVA_SHA1" ]]
+        [[ ${TEST_FAIL_TEMPLATE:-} != 1 ]] ;;
+    *) exit 2 ;;
+esac
+''')
+        shim.chmod(0o755)
+        variables = {'ansible_python_interpreter': sys.executable, 'vault_dir': str(vaults),
+                     'target_group': 'test', 'build_dir': str(self.directory), 'image_name': 'test-base',
+                     'image_arch': 'amd64', 'image_boot_mode': 'uefi', 'image_ssh_username': 'test',
+                     'ova_file': ova.name,
+                     'convert_stamp_file': 'test-base.converted', 'image_catalog_path': str(catalog),
+                     'vsphere_content_library': 'TestLibrary', 'vsphere_template_name': 'test-base.tmpl'}
+        env = {**os.environ, 'PATH': f'{self.directory}:{os.environ["PATH"]}', 'TEST_OVA_SHA1': digest}
+        inventory = yaml.safe_load((ROOT / 'hosts.yml').read_text())
+        host = next(iter(inventory['all']['children']['ubuntu']['hosts']))
+        command = [str(VENV_BIN / 'ansible-playbook'), '-i', 'hosts.yml', '-l', host, '-c', 'local',
+                   '-e', json.dumps(variables)]
+        failed = subprocess.run(command + ['playbooks/import-ova-vsphere-template.yml'], cwd=ROOT,
+                                env={**env, 'TEST_FAIL_TEMPLATE': '1'}, text=True,
+                                capture_output=True, timeout=60)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+        self.assertIn('Convert the verified library OVA to a template', failed.stdout)
+        rows = json.loads(catalog.read_text())['images']
+        self.assertEqual(rows, [{**old_row, 'version': 'build-b', 'ova_sha1': digest}])
+
+        # Recreation uses the library's recorded version even on a fresh controller.
+        ova.unlink()
+        recreated = subprocess.run(command + ['-e', 'run_id=recreate-c', 'playbooks/recreate-vsphere-template.yml'],
+                                   cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+        self.assert_success(recreated)
+        rows = json.loads(catalog.read_text())['images']
+        self.assertEqual({row['artifact_type']: row['version'] for row in rows},
+                         {'content_library_ova': 'build-b', 'content_library_template': 'build-b'})
 
     def test_legacy_aws_profile_and_account_survive_selection(self):
         # Supply synthetic vault data directly; never open a real vault.
@@ -231,6 +324,70 @@ else:
         self.assertEqual((self.directory / 'test-base.converted').read_text(), '1790000000\n')
         self.assertFalse((self.directory / '.test-base.vmdk.partial').exists())
 
+class CleanupRegressionTests(unittest.TestCase):
+    def test_volume_group_and_detach_require_owned_backing_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stubs = {'pgrep': 'exit 1', 'mount': 'exit 0', 'dmsetup': 'exit 0',
+                     'losetup': 'printf "%s\\n" "$TEST_LOOPS"',
+                     'pvs': 'printf "%s\\n" "$TEST_PVS"'}
+            for program, body in stubs.items():
+                stub = root / program
+                stub.write_text(f'#!/bin/sh\n{body}\n')
+                stub.chmod(0o755)
+            for pvs, should_remove in [('/dev/loop1p2|vg1', True),
+                                       ('/dev/loop2p2|vg1', False),
+                                       ('/dev/loop1p2|vg1\n/dev/loop2p2|vg1', False),
+                                       ('/dev/loop1p2|another-group', False)]:
+                with self.subTest(pvs=pvs):
+                    env = {**os.environ, 'PATH': f'{tmp}:/usr/bin:/bin',
+                           'DIB_BUILD_DIR': str(root / 'builds'), 'DIB_TMP_DIR': str(root / 'dib_'),
+                           'TEST_LOOPS': f'/dev/loop1 {root}/builds/disk\n/dev/loop2 {root}/other/disk',
+                           'TEST_PVS': pvs}
+                    result = subprocess.run(['bash', str(ROOT / 'bin/cleanup-dib-build.sh'), '--dry-run'],
+                                            env=env, capture_output=True, text=True, timeout=30)
+                    blocked = '/dev/loop1' in pvs and not should_remove
+                    self.assertEqual(result.returncode, int(blocked), result.stdout + result.stderr)
+                    self.assertEqual('vgremove' in result.stdout, should_remove)
+                    self.assertNotIn('/dev/loop2', result.stdout)
+                    if '/dev/loop1' in pvs:
+                        self.assertEqual('losetup -d /dev/loop1' in result.stdout, should_remove)
+
+    def test_failed_inventory_probes_warn_instead_of_aborting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # pvs lists what it can and exits non-zero, as it does for an
+            # unrelated VG with a missing PV or when run without root.
+            stubs = {'pgrep': 'exit 1', 'mount': 'exit 0', 'dmsetup': 'exit 0', 'vgs': 'exit 5',
+                     'losetup': 'printf "%s\\n" "$TEST_LOOPS"',
+                     'pvs': 'printf "/dev/loop1p2|vg1\\n[unknown]|other\\n"; exit 5'}
+            for program, body in stubs.items():
+                stub = root / program
+                stub.write_text(f'#!/bin/sh\n{body}\n')
+                stub.chmod(0o755)
+            env = {**os.environ, 'PATH': f'{tmp}:/usr/bin:/bin',
+                   'DIB_BUILD_DIR': str(root / 'builds'), 'DIB_TMP_DIR': str(root / 'dib_'),
+                   'TEST_LOOPS': f'/dev/loop1 {root}/builds/disk'}
+            result = subprocess.run(['bash', str(ROOT / 'bin/cleanup-dib-build.sh'), '--dry-run'],
+                                    env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("warning: 'pvs", result.stderr)
+            self.assertIn('vgremove -f vg1', result.stdout)
+            self.assertIn('losetup -d /dev/loop1', result.stdout)
+
+@unittest.skipUnless((VENV_BIN / 'ansible-playbook').is_file(), 'requires project Ansible venv')
+@unittest.skipUnless((ROOT / 'local/aws-targets.sh').is_file(), 'requires private AWS wrappers')
+class AwsWrapperRegressionTests(unittest.TestCase):
+    def test_aws_target_selection_distinguishes_empty_matches_from_errors(self):
+        for limit, expected in [('fedora', 1), ('ubuntu', 0), ('no-such-dib7-host', 2)]:
+            with self.subTest(limit=limit):
+                env = {**os.environ, 'AWS_LIMIT': limit,
+                       'ANSIBLE_PLAYBOOK': str(VENV_BIN / 'ansible-playbook')}
+                result = subprocess.run(['bash', '-c', 'source local/aws-targets.sh; aws_target_status'],
+                                        cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertEqual('skipped' in result.stdout, expected == 1)
+
 @unittest.skipUnless(shutil.which('pwsh'), 'requires PowerShell')
 class VsphereRegressionTests(unittest.TestCase):
     def setUp(self):
@@ -241,12 +398,13 @@ class VsphereRegressionTests(unittest.TestCase):
         self.marker = Path(str(self.ova) + '.imported')
         self.uploads = Path(str(self.ova) + '.uploads')
 
-    def run_helper(self, script, server='vc-a.example', fail_at='', existing=False):
+    def run_helper(self, script, server='vc-a.example', fail_at='', existing=False, options=()):
         command = ['pwsh', '-NoProfile', '-NonInteractive', '-File',
                    str(ROOT / 'tests/vsphere-mocks.ps1'), '-Script', str(ROOT / 'bin' / script),
                    '-Ova', str(self.ova), '-Server', server, '-FailAt', fail_at]
         if existing:
             command.append('-Existing')
+        command.extend(options)
         return subprocess.run(command, text=True, capture_output=True, timeout=60)
 
     def test_upload_errors_fail_without_writing_marker(self):
@@ -259,11 +417,76 @@ class VsphereRegressionTests(unittest.TestCase):
                 self.assertNotIn('Successfully created vSphere template', result.stdout)
 
     def test_template_conversion_and_placement_errors_fail(self):
-        for stage in ['template', 'move']:
+        for stage in ['template', 'placement']:
             with self.subTest(stage=stage):
                 result = self.run_helper('import-ova-vsphere-template.ps1', fail_at=stage)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertNotIn('Successfully created vSphere template', result.stdout)
+
+    def test_template_retry_only_deletes_owned_vm_in_target_folder(self):
+        script = 'import-ova-vsphere-template.ps1'
+        for collision, expected_rc, removed in [('other-folder', 0, False),
+                                                 ('unrelated', 1, False),
+                                                 ('owned', 0, True)]:
+            with self.subTest(collision=collision):
+                result = self.run_helper(script, options=['-VmCollision', collision])
+                self.assertEqual(result.returncode, expected_rc, result.stdout + result.stderr)
+                self.assertEqual('MOCK REMOVE' in result.stdout, removed)
+
+    def test_staging_vm_is_removed_when_ownership_note_fails(self):
+        result = self.run_helper('import-ova-vsphere-template.ps1', fail_at='notes', options=['-ExistingTemplate'])
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('MOCK REMOVE:', result.stdout)
+        self.assertNotIn('MOCK REMOVE TEMPLATE', result.stdout)
+        self.assertNotIn('Successfully created vSphere template', result.stdout)
+
+    def test_existing_template_is_replaced_only_after_staging_vm_deploys(self):
+        script = 'import-ova-vsphere-template.ps1'
+        for stage, expected_rc in [('placement', 1), ('', 0)]:
+            with self.subTest(stage=stage or 'success'):
+                result = self.run_helper(script, fail_at=stage, options=['-ExistingTemplate'])
+                self.assertEqual(result.returncode, expected_rc, result.stdout + result.stderr)
+                self.assertEqual('MOCK REMOVE TEMPLATE: test-template' in result.stdout, expected_rc == 0)
+                if expected_rc == 0:
+                    self.assertIn('MOCK NEW VM: test-template-staging', result.stdout)
+                    self.assertIn('MOCK TO TEMPLATE: test-template-staging -> test-template', result.stdout)
+                    self.assertLess(result.stdout.index('MOCK NEW VM'),
+                                    result.stdout.index('MOCK REMOVE TEMPLATE'))
+
+    def test_catalog_import_fails_when_vcenter_drops_the_sha1(self):
+        digest = hashlib.sha1(self.ova.read_bytes()).hexdigest()
+        result = self.run_helper('import-ova-vsphere.ps1', options=['-ExpectedOvaSha1', digest, '-DropNotes'])
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('did not keep SHA1', result.stdout + result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_sha1_matches_anywhere_in_a_normalized_description(self):
+        digest = hashlib.sha1(self.ova.read_bytes()).hexdigest()
+        for description, expected_rc in [(f'Imported: {digest.upper()}\n test', 0),
+                                          (f'{digest}0  test', 1)]:
+            with self.subTest(description=description):
+                result = self.run_helper('import-ova-vsphere-template.ps1', existing=True,
+                                         options=['-UseExistingLibraryItem', '-ExpectedOvaSha1', digest,
+                                                  '-Description', description])
+                self.assertEqual(result.returncode, expected_rc, result.stdout + result.stderr)
+
+    def test_catalog_checksum_is_verified_before_template_deployment(self):
+        digest = hashlib.sha1(self.ova.read_bytes()).hexdigest()
+        for remote_digest, expected_rc in [('0' * 40, 1), (digest, 0)]:
+            with self.subTest(remote_digest=remote_digest):
+                result = self.run_helper('import-ova-vsphere-template.ps1', existing=True,
+                                         options=['-UseExistingLibraryItem', '-ExpectedOvaSha1', digest,
+                                                  '-Description', f'{remote_digest}  test', '-VmCollision', 'owned'])
+                self.assertEqual(result.returncode, expected_rc, result.stdout + result.stderr)
+                self.assertEqual('MOCK REMOVE' in result.stdout, expected_rc == 0)
+
+    def test_catalog_import_ignores_local_marker_for_mismatched_remote_content(self):
+        digest = hashlib.sha1(self.ova.read_bytes()).hexdigest()
+        self.marker.write_text(f'{digest}  vc-a.example  SharedLibrary')
+        result = self.run_helper('import-ova-vsphere.ps1', existing=True,
+                                 options=['-ExpectedOvaSha1', digest, '-Description', f'{"0" * 40}  test'])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.uploads.read_text().splitlines(), ['vc-a.example'])
 
     def test_markers_require_matching_vcenter_and_accept_same_target(self):
         digest = hashlib.sha1(self.ova.read_bytes()).hexdigest()

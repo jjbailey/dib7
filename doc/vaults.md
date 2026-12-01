@@ -5,17 +5,26 @@
 `bin/aws-vault.sh`, `bin/azure-vault.sh`, `bin/gcp-vault.sh`,
 `bin/openstack-vault.sh`, and `bin/vsphere-vault.sh` wrap `ansible-vault edit`/`create
 --encrypt-vault-id=default` against the matching file below, creating it if it
-doesn't exist yet.
+doesn't exist yet. A path below such as `vaults/aws.yml` means that file in the
+vault directory: `$DIB7_VAULT_DIR` when set, else `$ARTIFACT_ROOT/vaults`, with
+the repo's `vaults/` used until that exists. See
+[Artifact Root](../README.md#artifact-root).
 
 ```sh
 bin/aws-vault.sh
 ```
 
-Set `VAULT` to point at a different file (e.g. a per-environment vault):
+Set `VAULT` to point at a different file (e.g. a per-environment vault). A
+relative `VAULT` is taken from the current directory:
 
 ```sh
-VAULT=vaults/aws-staging.yml bin/aws-vault.sh
+VAULT="$ARTIFACT_ROOT/vaults/aws-staging.yml" bin/aws-vault.sh
 ```
+
+If the file exists but is empty (for example, `touch`ed or a pre-created
+bind-mount target), it is encrypted in place and then opened for editing. A
+`VAULT_PASSWORD_FILE` that is missing or empty draws a warning before the
+default password file is tried.
 
 ## AWS Vault
 

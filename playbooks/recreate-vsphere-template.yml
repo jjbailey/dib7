@@ -46,6 +46,42 @@
 
     - name: Recreate vSphere template from library OVA
       block:
+        # The template is built from the OVA already in the library, so its
+        # catalog version is that OVA's, not this run's. The OVA's catalog row
+        # records the run that imported it.
+        - name: Find the library OVA's catalog row
+          ansible.builtin.set_fact:
+            library_ova_rows: >-
+              {{ (lookup('ansible.builtin.file', image_catalog_path) | from_json).images
+                 | selectattr('logical_name', 'equalto', image_name)
+                 | selectattr('provider', 'equalto', 'vsphere')
+                 | selectattr('artifact_type', 'equalto', 'content_library_ova')
+                 | selectattr('artifact_id', 'equalto', ova_file)
+                 | selectattr('status', 'equalto', 'published')
+                 | selectattr('scope', 'defined')
+                 | selectattr('scope.content_library', 'defined')
+                 | selectattr('scope.content_library', 'equalto', vsphere_content_library)
+                 | selectattr('scope.vcenter', 'defined')
+                 | selectattr('scope.vcenter', 'equalto', vsphere_target_name)
+                 | list }}
+
+        - name: Fail unless exactly one library OVA row matches
+          ansible.builtin.fail:
+            msg: >-
+              Found {{ library_ova_rows | length }} published content_library_ova
+              rows for {{ image_name }} in library {{ vsphere_content_library }}
+              on vCenter {{ vsphere_target_name }}; the template's catalog version
+              comes from that row. Import the OVA, or run
+              backfill-vsphere-ova-catalog.yml, first.
+          when: library_ova_rows | length != 1
+
+        - name: Require a checksum for the recorded library OVA
+          ansible.builtin.assert:
+            that: library_ova_rows[0].ova_sha1 | default('') is match('^[0-9a-fA-F]{40}$')
+            fail_msg: >-
+              The catalog row for {{ ova_file }} needs an OVA checksum.
+              Backfill the row from a matching imported OVA or re-import the intended OVA.
+
         - name: Convert library OVA to a template
           ansible.builtin.command:
             argv:
@@ -62,6 +98,8 @@
               - "-vmHost"
               - "{{ vsphere_template_host | default('') }}"
               - "-UseExistingLibraryItem"
+              - "-ExpectedOvaSha1"
+              - "{{ library_ova_rows[0].ova_sha1 }}"
             # The password goes in on stdin, not environment: Ansible runs the
             # module as sh -c 'VAR=... python ...', which would leave it readable
             # in ps for the whole upload (same reason as Azure's module_defaults).
@@ -82,7 +120,8 @@
             catalog_artifact_id: "{{ vsphere_template_name }}"
             catalog_artifact_type: content_library_template
             catalog_supersede: true
-            catalog_boot_mode: "{{ image_boot_mode }}"
+            catalog_boot_mode: "{{ library_ova_rows[0].boot_mode }}"
+            catalog_version: "{{ library_ova_rows[0].version }}"
             catalog_scope:
               content_library: "{{ vsphere_content_library }}"
               vcenter: "{{ vsphere_target_name }}"

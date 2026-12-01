@@ -13,10 +13,8 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
-from reconcile_catalog_common import load_catalog
+from reconcile_catalog_common import default_catalog_path, load_catalog
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CATALOG = REPO_ROOT / "catalogs" / "image-catalog.json"
 PROVIDERS = ("aws", "azure", "gcp", "openstack", "vsphere")
 
 def _parse_scope(value: str) -> tuple[str, str]:
@@ -79,8 +77,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--catalog",
         type=Path,
-        default=DEFAULT_CATALOG,
-        help="catalog JSON file (default: catalogs/image-catalog.json)",
+        default=default_catalog_path(),
+        help="catalog JSON file (default: $ARTIFACT_ROOT/catalogs/image-catalog.json, "
+             "or the repo's catalogs/image-catalog.json until it is moved)",
     )
     parser.add_argument("--provider", choices=PROVIDERS, help="filter by provider")
     parser.add_argument(
@@ -123,12 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     matches.sort(key=lambda entry: str(entry.get("version", "")), reverse=True)
     matches.sort(key=_sort_key)
 
-    source = (
-        "catalogs/image-catalog.json"
-        if args.catalog.resolve() == DEFAULT_CATALOG.resolve()
-        else str(args.catalog)
-    )
-    print(f"Image catalog: {source}")
+    print(f"Image catalog: {args.catalog}")
     print(f"Entries: {len(matches)} ({args.status})")
     filters = []
     for label, value in (

@@ -114,7 +114,7 @@
       <vmw:Config ovf:required="false" vmw:key="flags.vbsEnabled" vmw:value="false"/>
       <vmw:Config ovf:required="false" vmw:key="memoryHotAddEnabled" vmw:value="false"/>
       <vmw:Config ovf:required="false" vmw:key="bootOptions.efiSecureBootEnabled" vmw:value="false"/>
-      <vmw:Config ovf:required="false" vmw:key="firmware" vmw:value="efi"/>
+      <vmw:Config ovf:required="false" vmw:key="firmware" vmw:value="{{ 'efi' if image_boot_mode == 'uefi' else 'bios' }}"/>
     </VirtualHardwareSection>
     <ProductSection>
       <Info>Cloud-Init Customization</Info>

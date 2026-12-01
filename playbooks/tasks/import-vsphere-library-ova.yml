@@ -1,0 +1,64 @@
+---
+# playbooks/tasks/import-vsphere-library-ova.yml
+# vim: set tabstop=2 shiftwidth=2 expandtab:
+
+# Import the stamped OVA and publish its catalog entry before any template deployment.
+
+- name: Require an OVA converted by this run
+  ansible.builtin.include_tasks: verify-stamp.yml
+  vars:
+    stamp_file: "{{ convert_stamp_file }}"
+    stamp_producer: convert-qcow2-to-ova
+
+- name: Verify source OVA file exists
+  ansible.builtin.stat:
+    path: "{{ build_dir }}/{{ ova_file }}"
+    checksum_algorithm: sha1
+  delegate_to: localhost
+  register: vsphere_ova_stat
+
+- name: Fail if source OVA file is missing or empty on localhost
+  ansible.builtin.fail:
+    msg: "Source OVA file {{ build_dir }}/{{ ova_file }} is missing or empty on localhost"
+  when: not vsphere_ova_stat.stat.exists or not vsphere_ova_stat.stat.isreg or (vsphere_ova_stat.stat.size | default(0) | int) == 0
+
+- name: Initiate import process
+  ansible.builtin.command:
+    argv:
+      - pwsh
+      - "{{ playbook_dir }}/../bin/import-ova-vsphere.ps1"
+      - "-library"
+      - "{{ vsphere_content_library }}"
+      - "-ova"
+      - "{{ build_dir }}/{{ ova_file }}"
+      - "-ExpectedOvaSha1"
+      - "{{ vsphere_ova_stat.stat.checksum }}"
+    # The password goes in on stdin, not environment: Ansible runs the
+    # module as sh -c 'VAR=... python ...', which would leave it readable
+    # in ps for the whole upload (same reason as Azure's module_defaults).
+    stdin: "{{ vcenter_password }}"
+  delegate_to: localhost
+  register: import_result
+  changed_when: import_result.rc == 0
+  no_log: true
+  environment:
+    vcenter_hostname: "{{ vcenter_hostname }}"
+    vcenter_username: "{{ vcenter_username }}"
+    vcenter_password_stdin: "1"
+
+# Coexists with the content_library_template entry published by
+# import-ova-vsphere-template.yml: artifact_type is part of the catalog
+# dedup key, so both survive. Consumers filter on it.
+- name: Publish vSphere OVA to image catalog
+  ansible.builtin.include_tasks: publish-image-catalog.yml
+  vars:
+    catalog_provider: vsphere
+    catalog_artifact_id: "{{ ova_file }}"
+    catalog_artifact_type: content_library_ova
+    catalog_supersede: true
+    catalog_boot_mode: "{{ image_boot_mode }}"
+    catalog_ova_sha1: "{{ vsphere_ova_stat.stat.checksum }}"
+    catalog_scope:
+      content_library: "{{ vsphere_content_library }}"
+      vcenter: "{{ vsphere_target_name }}"
+

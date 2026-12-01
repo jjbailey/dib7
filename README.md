@@ -195,6 +195,48 @@ hand-off.
    (`az`) is optional and is useful for inspecting results. See
    [doc/azure.md](doc/azure.md).
 
+### Artifact Root
+
+`ARTIFACT_ROOT` (default `/work/dib7`) is the root of the data DIB7 keeps on
+the control host. Each kind of data has its own subdirectory:
+
+| Subdirectory | Holds                       | Own variable       | Used before        |
+| ------------ | --------------------------- | ------------------ | ------------------ |
+| `builds`     | QCOW2, OVA, logs, stamps    | `DIB7_BUILD_DIR`   | `/work/dib-builds` |
+| `vaults`     | encrypted credential vaults | `DIB7_VAULT_DIR`   | repo `vaults/`     |
+| `catalogs`   | the published image catalog | `DIB7_CATALOG_DIR` | repo `catalogs/`   |
+
+The playbooks, the `bin/` Python tools, and the `*-vault.sh` helpers resolve
+each directory the same way:
+
+1. The directory's own variable, when it is set.
+2. The `ARTIFACT_ROOT` location, when it exists.
+3. The location used before `ARTIFACT_ROOT`, when it exists.
+4. Otherwise the `ARTIFACT_ROOT` location, so a fresh install starts there.
+
+The builds and preferred vaults checks look for the directory. Legacy
+`vaults/` must contain a `.yml` file. The catalog check looks for
+`image-catalog.json` itself.
+
+An existing checkout keeps working where it is until you move each directory.
+Moving one is the whole migration, and you can move them one at a time:
+
+```bash
+export ARTIFACT_ROOT=/work/dib7        # absolute; omit to use the default
+install -d -m 0700 "$ARTIFACT_ROOT/vaults" "$ARTIFACT_ROOT/catalogs"
+cp -p vaults/*.yml "$ARTIFACT_ROOT/vaults/"
+cp -p catalogs/image-catalog.json "$ARTIFACT_ROOT/catalogs/"
+mv /work/dib-builds "$ARTIFACT_ROOT/builds"
+```
+
+Once the new directory exists, the old copy is ignored. Remove it, or keep it
+as a backup, but do not keep editing it. The schema,
+`schema/image-catalog.schema.json`, stays in the repo.
+
+To move all three directories for one playbook run only, pass
+`-e artifact_root=/path`. The `bin/` tools do not see that setting, so to
+move the directories for everything, export `ARTIFACT_ROOT` instead.
+
 ### Basic Usage
 
 For a multi-stage run, create one run ID and pass it to every stage so the
@@ -309,7 +351,6 @@ dib7/
 │   ├── inspect-qcow2.sh         # Script for examining and modifying virtual machines
 │   └── *-vault.sh               # Vault management scripts
 ├── block-device-config/         # example DIB block-device layouts
-├── catalogs/                    # Versioned provider artifact catalog and schema
 ├── doc/                         # Documentation
 ├── elements/                    # DIB elements for custom OS configurations
 ├── group_vars/                  # Ansible group variables
@@ -319,9 +360,10 @@ dib7/
 ├── playbooks/                   # Ansible playbooks
 ├── requirements.txt             # Python dependencies; core build tools are pinned
 ├── requirements.yml             # Pinned Ansible collections
+├── schema/                      # Image catalog JSON schema
 ├── templates/                   # Jinja2 templates
 ├── tests/                       # Syntax and data validation
-└── vaults/                      # Encrypted credentials
+└── vaults/                      # Older vault location (see Artifact Root)
 ```
 
 ## Documentation
@@ -367,10 +409,13 @@ dib7/
   This produces the `vSphere OVA` branch in the workflow.
   Dependencies: pwsh, PowerCLI.
 - `recreate-vsphere-template.yml`: Recreate a vSphere template from an OVA
-  already in the content library; no local upload is required.
+  already in the content library. The OVA's catalog checksum must match the
+  checksum in the library item's description. For older catalog entries,
+  backfill from the matching local OVA or re-import it first.
   Dependencies: pwsh, PowerCLI.
 - `import-ova-vsphere-template.yml`: Import the vSphere OVA and create
-  a vSphere template in `Templates`.
+  a vSphere template in `Templates`. The playbook publishes the OVA catalog
+  entry before deploying the template.
   Dependencies: pwsh, PowerCLI.
 - `import-qcow2-gcp.yml`: Import QCOW2 to GCP. Always re-uploads the QCOW2
   to GCS, and by default deletes and replaces any existing Compute image of
@@ -398,7 +443,9 @@ dib7/
 ## Vault Configuration
 
 DIB7 uses Ansible Vault for secure credential management. Create encrypted
-vault files:
+vault files with `bin/<target>-vault.sh`. A path below such as
+`vaults/aws.yml` means that file in the vault directory, normally
+`$ARTIFACT_ROOT/vaults` (see [Artifact Root](#artifact-root)):
 
 ### AWS Vault (`vaults/aws.yml`)
 

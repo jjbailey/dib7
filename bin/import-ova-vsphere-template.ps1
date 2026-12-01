@@ -11,8 +11,8 @@
     Content Library, deploys a temporary VM from that library item, and converts
     the VM to a vSphere template in the requested inventory folder.
 
-    The deployment step selects any available ESXi host, then converts the VM
-    to a template and moves that template into the Templates inventory folder.
+    The deployment step selects an available ESXi host in the inventory
+    folder's datacenter and converts the VM to a template in that folder.
 
     This is the `vSphere Template` branch derived from the `vSphere OVA` branch.
     The template name is expected to follow the `-base.tmpl` convention, such
@@ -41,11 +41,20 @@ param(
     [string]$vmHost,
     [string]$vCenterUser,
     [SecureString]$vCenterPassword,
-    [switch]$UseExistingLibraryItem
+    [switch]$UseExistingLibraryItem,
+    [ValidatePattern('^[0-9a-fA-F]{40}$')]
+    [string]$ExpectedOvaSha1
 )
 
 # Fail before writing markers or reporting success on any PowerCLI error.
 $ErrorActionPreference = 'Stop'
+
+# True when a library item's Description records this SHA1. The hash may sit
+# anywhere as a whole token, so whitespace or formatting that vCenter adds does
+# not defeat the check. Keep in step with import-ova-vsphere.ps1.
+function Test-DescriptionSha1([string]$Description, [string]$Sha1) {
+    $Description -match "(?i)(^|[^0-9a-f])$Sha1([^0-9a-f]|$)"
+}
 
 if (-not $vCenterServer) { $vCenterServer = $env:vcenter_hostname }
 if (-not $vCenterUser) { $vCenterUser = $env:vcenter_username }
@@ -96,10 +105,18 @@ try {
         $ovaName = [System.IO.Path]::GetFileNameWithoutExtension($ova)
         $ovaFile = "$ovaName.ova"
         $contentLibrary = Get-ContentLibrary -Name $library -ErrorAction Stop
-        $importedItem = Get-ContentLibraryItem -ContentLibrary $contentLibrary -Name $ovaName -ErrorAction Stop
+        $itemMatches = @(Get-ContentLibraryItem -ContentLibrary $contentLibrary -Name $ovaName -ErrorAction Stop |
+            Where-Object Name -eq $ovaName)
+        if ($itemMatches.Count -ne 1) {
+            throw "Expected exactly one library item named '$ovaName', found $($itemMatches.Count)."
+        }
+        $importedItem = $itemMatches[0]
         $itemType = [string]$importedItem.ItemType
         if ($itemType -and $itemType -notmatch "(?i)^(ova|ovf)$") {
             throw "Content library item '$ovaName' has unsupported type '$itemType'."
+        }
+        if ($ExpectedOvaSha1 -and -not (Test-DescriptionSha1 ([string]$importedItem.Description) $ExpectedOvaSha1)) {
+            throw "Content library item '$ovaName' does not record catalog SHA1 $ExpectedOvaSha1. Re-import the intended OVA before creating the template."
         }
     }
     else {
@@ -128,12 +145,8 @@ try {
     # PowerCLI surfaces the -Notes value as the item's Description; there is no
     # Notes property on ContentLibraryItem, so reading .Notes would always be
     # $null and force a needless re-upload every run.
-    #
-    # Match on the hash appearing anywhere in the description rather than on an
-    # exact string equality, so that any whitespace or formatting normalisation
-    # vCenter applies to the description does not defeat the check.
     $recordedNotes = if ($existingItem) { [string]$existingItem.Description } else { '' }
-    $notesMatch = $recordedNotes -and ($recordedNotes -match [regex]::Escape($sha1))
+    $notesMatch = Test-DescriptionSha1 $recordedNotes $sha1
 
     $markerMatch = $false
     if (Test-Path -LiteralPath $markerPath) {
@@ -184,62 +197,107 @@ try {
     Set-Content -LiteralPath $markerPath -Value $expectedMarker -NoNewline -ErrorAction SilentlyContinue
 
     }
-    $folderMatches = @(Get-Folder -Name $folder -ErrorAction Stop)
+    $folderMatches = @(Get-Folder -Name $folder -Type VM -ErrorAction Stop | Where-Object Name -eq $folder)
     if ($folderMatches.Count -ne 1) {
         throw "Expected exactly one inventory folder named '$folder', found $($folderMatches.Count). Pass a unique folder name."
     }
     $folderObj = $folderMatches[0]
+    # Get-Datacenter -RelatedObject does not accept a Folder, so walk the
+    # folder's parents up to its datacenter.
+    $parentRef = $folderObj.ExtensionData.Parent
+    while ($parentRef -and $parentRef.Type -ne 'Datacenter') {
+        $parentRef = (Get-View -Id $parentRef -Property Parent -ErrorAction Stop).Parent
+    }
+    if (-not $parentRef) {
+        throw "Could not find the datacenter that contains folder '$folder'."
+    }
+    $datacenter = Get-VIObjectByVIView -MORef $parentRef -ErrorAction Stop
 
     if ($vmHost) {
-        $vmHostMatches = @(Get-VMHost -Name $vmHost -ErrorAction Stop)
+        $vmHostMatches = @(Get-VMHost -Location $datacenter -Name $vmHost -ErrorAction Stop | Where-Object Name -eq $vmHost)
     }
     else {
-        $vmHostMatches = @(Get-VMHost)
+        $vmHostMatches = @(Get-VMHost -Location $datacenter)
     }
     $vmHostObj = $vmHostMatches | Where-Object {
         $_.ConnectionState -eq "Connected" -and -not $_.ExtensionData.Runtime.InMaintenanceMode
     } | Select-Object -First 1
 
     if (-not $vmHostObj) {
-        throw "No connected ESXi host outside maintenance mode is available for template deployment."
+        throw "No connected ESXi host outside maintenance mode is available in the target folder's datacenter."
     }
 
-    # -DeletePermanently is required.  Without it Remove-Template only
-    # unregisters the template from inventory and leaves its datastore folder
-    # behind; vSphere then cannot reuse that folder name for the replacement and
-    # appends _1, _2, ... instead.  That is what accumulates the
-    # centos10s-base.tmpl_9 style directories on the datastore.
-    $existingTemplate = Get-Template -Name $templateName -ErrorAction SilentlyContinue
-    if ($existingTemplate) {
-        Write-Verbose "Removing existing template '$templateName' and its datastore files."
-        Remove-Template -Template $existingTemplate -DeletePermanently -Confirm:$false -ErrorAction Stop | Out-Null
+    # Deploy under a staging name and replace the old template only once the new
+    # VM exists, so a failed deployment leaves the current template in place.
+    # Mark ownership at creation time so a retry can distinguish an interrupted
+    # deployment from an unrelated VM with the same name. A leftover can carry
+    # either name: the staging name, or the template name if the final
+    # rename-and-convert step failed or a run predates staging names.
+    $stagingName = "$templateName-staging"
+    $ownershipNote = "DIB7 template staging: $library/$templateName"
+    $vmMatches = @(foreach ($candidateName in $stagingName, $templateName) {
+            Get-VM -Name $candidateName -Location $folderObj -NoRecursion -ErrorAction SilentlyContinue |
+                Where-Object Name -eq $candidateName
+        })
+    foreach ($match in $vmMatches) {
+        $firstNote = ([string]$match.Notes -split '\r?\n', 2)[0]
+        if ($firstNote -cne $ownershipNote -or $match.PowerState -ne 'PoweredOff') {
+            throw "VM '$($match.Name)' already exists in '$folder' and is not an inactive DIB7 staging VM."
+        }
     }
-
-    # A run that died between New-VM and Set-VM -ToTemplate leaves a plain VM
-    # holding the name and its datastore folder, which causes the same problem.
-    $staleVM = Get-VM -Name $templateName -ErrorAction SilentlyContinue
-    if ($staleVM) {
-        Write-Verbose "Removing stale VM '$templateName' left by a previous run."
+    foreach ($staleVM in $vmMatches) {
         Remove-VM -VM $staleVM -DeletePermanently -Confirm:$false -ErrorAction Stop | Out-Null
     }
 
+    # New-VM rejects -Notes when deploying a content library item, so the
+    # ownership note goes on with Set-VM straight after.
     $vm = New-VM `
-        -Name $templateName `
+        -Name $stagingName `
         -VMHost $vmHostObj `
+        -Location $folderObj `
         -ContentLibraryItem $importedItem `
         -ErrorAction Stop
 
     # Include a timestamp in local time so the template's Notes preserve when it was created.
     $createdAt = Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz"
     $sourceNote = if ($UseExistingLibraryItem) {
-        "reused existing content library item"
+        if ($ExpectedOvaSha1) { "SHA1 $ExpectedOvaSha1" } else { "reused existing content library item" }
     }
     else {
         "SHA1 $sha1"
     }
-    Set-VM -VM $vm -Notes "Template created from $ovaFile ($sourceNote) at $createdAt" -Confirm:$false | Out-Null
-    $template = Set-VM -VM $vm -ToTemplate -Name $templateName -Confirm:$false
-    Move-Inventory -Item $template -Destination $folderObj -Confirm:$false | Out-Null
+    try {
+        $vm = Set-VM -VM $vm -Notes "$ownershipNote`nTemplate created from $ovaFile ($sourceNote) at $createdAt" -Confirm:$false -ErrorAction Stop
+    }
+    catch {
+        # Without the ownership note a retry would refuse to touch this VM, so
+        # remove it now rather than leave it blocking the next run.
+        Remove-VM -VM $vm -DeletePermanently -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+        throw
+    }
+
+    # -DeletePermanently is required.  Without it Remove-Template only
+    # unregisters the template from inventory and leaves its datastore folder
+    # behind; vSphere then cannot reuse that folder name for the replacement and
+    # appends _1, _2, ... instead.  That is what accumulated the
+    # centos10s-base.tmpl_9 style directories on the datastore.  With staging,
+    # the datastore folder keeps the staging name and alternates between
+    # "<name>-staging" and "<name>-staging_1", since the old template still
+    # holds one of them while the new VM deploys.
+    #
+    # Names are unique only per folder, so look only where this template will
+    # live. A vCenter-wide lookup would also delete same-named templates in
+    # other folders or datacenters.
+    $existingTemplate = Get-Template -Name $templateName -Location $folderObj -NoRecursion -ErrorAction SilentlyContinue |
+        Where-Object Name -eq $templateName
+    if ($existingTemplate) {
+        Write-Verbose "Removing existing template '$templateName' and its datastore files."
+        Remove-Template -Template $existingTemplate -DeletePermanently -Confirm:$false -ErrorAction Stop | Out-Null
+    }
+
+    # Rename and convert in one call. If it fails, the staging VM keeps its
+    # ownership note and the next run removes it.
+    Set-VM -VM $vm -ToTemplate -Name $templateName -Confirm:$false | Out-Null
 
     Write-Host "Successfully created vSphere template '$templateName' in folder '$folder' from OVA '$ovaFile'."
 }

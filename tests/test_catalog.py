@@ -494,9 +494,26 @@ class VaultCredentialOrderTests(unittest.TestCase):
 
     def test_vsphere_exported_variables_skip_the_vault(self):
         module = load_script("reconcile-catalog-vsphere.py", "reconcile_vsphere_credential_test")
-        exported = {"vcenter_hostname": "h", "vcenter_username": "u", "VCENTER_PASSWORD": "p"}
+        exported = {"vcenter_hostname": "vc1", "vcenter_username": "u", "VCENTER_PASSWORD": "p"}
         with patch.dict("os.environ", exported), self.no_vault_read(module):
+            # Unscoped, or named by the exported hostname itself: nothing to confirm.
+            self.assertEqual(module.vcenter_environment(None, self.vault)["vcenter_password"], "p")
+            self.assertEqual(module.vcenter_environment("VC1", self.vault)["vcenter_password"], "p")
+
+    def test_vsphere_exported_variables_must_be_the_reconciled_vcenter(self):
+        module = load_script("reconcile-catalog-vsphere.py", "reconcile_vsphere_credential_test")
+        self.fake_vault(self.VSPHERE)
+        matching = {"vcenter_hostname": "vc1", "vcenter_username": "u", "VCENTER_PASSWORD": "p"}
+        with patch.dict("os.environ", matching):
             self.assertEqual(module.vcenter_environment("site-a", self.vault)["vcenter_password"], "p")
+        other = dict(matching, vcenter_hostname="vc-b")
+        with patch.dict("os.environ", other):
+            with self.assertRaisesRegex(ValueError, "not confirmed to be vCenter site-a"):
+                module.vcenter_environment("site-a", self.vault)
+        # With no readable vault the key cannot be resolved, so refuse.
+        with patch.dict("os.environ", matching), patch.object(module, "read_vault", return_value=None):
+            with self.assertRaisesRegex(ValueError, "not confirmed"):
+                module.vcenter_environment("site-a", self.vault)
 
     def test_vsphere_vault_entry_for_the_catalog_label(self):
         module = load_script("reconcile-catalog-vsphere.py", "reconcile_vsphere_credential_test")
@@ -511,7 +528,7 @@ class CatalogSchemaTests(unittest.TestCase):
     """The catalog's shape is declared twice; keep the two declarations equal."""
 
     def test_publish_constants_track_the_catalog_schema(self):
-        schema = json.loads((ROOT / "catalogs/image-catalog.schema.json").read_text())
+        schema = json.loads((ROOT / "schema/image-catalog.schema.json").read_text())
         item = schema["properties"]["images"]["items"]
         self.assertFalse(item["additionalProperties"])
         self.assertEqual(publish.REQUIRED, set(item["required"]))

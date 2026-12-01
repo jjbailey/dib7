@@ -2,12 +2,13 @@
 
 DIB7 produces images; the deployment project consumes them. The import
 playbooks publish a machine-readable JSON catalog at `image_catalog_path`
-(default: `catalogs/image-catalog.json` in the repo) after a successful provider
-import. The catalog is an output artifact, not an Ansible inventory. It lives in
-the repo rather than in `build_dir` so it survives a wipe of the build tree, and
-it is committed here, which is what gives it history and a backup. It can
-contain site-specific identifiers, so do not publish it when synchronizing a
-public source tree.
+(default: `$ARTIFACT_ROOT/catalogs/image-catalog.json`, see
+[Artifact Root](../README.md#artifact-root)) after a successful provider
+import. Until that file exists, the catalog at `catalogs/image-catalog.json` in
+the repo is used instead. The catalog is an output artifact, not an Ansible
+inventory. It lives outside `build_dir` so it survives a wipe of the build tree.
+It can contain site-specific identifiers, so do not publish it when
+synchronizing a public source tree.
 
 ## Browsing Available Images
 
@@ -26,7 +27,9 @@ retired rows. `--project`, `--region`, `--scope KEY=VALUE`, and
 `--artifact-type` further narrow the results. This command reads the catalog
 only and does not contact a cloud provider or change the file.
 
-The schema is [catalogs/image-catalog.schema.json](../catalogs/image-catalog.schema.json).
+The schema is [schema/image-catalog.schema.json](../schema/image-catalog.schema.json).
+It is code, not data, so it stays in the repo; only the catalog lives under
+`ARTIFACT_ROOT`.
 Each entry is identified by `(logical_name, provider, artifact_type, version,
 project, region, scope)`. For superseding providers, `version` is omitted
 from replacement matching; project/region/scope remain part of the identity so
@@ -66,6 +69,10 @@ Example entry:
 Deployment tools can use it to report the login name without inferring it from
 the image name. Provider credentials, key pairs, and other launch settings
 remain deployment-side configuration.
+
+vSphere `content_library_ova` rows record `ova_sha1` when they are imported or
+backfilled. Template recreation compares it with the checksum in the library
+item's description and takes the template version from that OVA row.
 
 Whether older versions survive depends on the provider, and the test is whether
 a new run destroys what the older rows point at:
@@ -148,7 +155,10 @@ under an exclusive lock before an atomic replacement.
 
 Use the project virtualenv interpreter for these commands. The GCP and
 OpenStack reconcilers depend on SDK packages installed there, and the vSphere
-reconciler also requires `pwsh` with PowerCLI.
+reconciler also requires `pwsh` with PowerCLI. The vSphere reconciler looks
+for templates only in the `--template-folder` inventory folder (default
+`Templates`, the `vsphere_template_folder` default), since template names are
+unique only per folder. Pass the same folder the import playbooks used.
 
 ### Credentials
 
