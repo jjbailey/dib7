@@ -189,8 +189,10 @@ class PlaybookPathTests(unittest.TestCase):
                      "DIB7_BUILD_DIR": "~/builds"}
         self.assert_matches_python({"ARTIFACT_ROOT": "~/dib7", **overrides}, Path("~/builds"))
         self.assertEqual(python_paths({"ARTIFACT_ROOT": "~/dib7"})["vault_dir"].parts[0], "~")
-        self.assertEqual(VaultHelperPathTests.vault_used({"DIB7_VAULT_DIR": "~/vaults"}),
-                         Path.cwd() / "~/vaults/aws.yml")
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp).resolve()
+            self.assertEqual(VaultHelperPathTests.vault_used({"DIB7_VAULT_DIR": "~/vaults"}, cwd=cwd),
+                             cwd / "~/vaults/aws.yml")
 
     def test_extra_var_moves_every_directory(self):
         populate(self.root)
@@ -205,8 +207,11 @@ class VaultHelperPathTests(unittest.TestCase):
     """edit-vault.sh opens the same vault the Python tools read."""
 
     @staticmethod
-    def vault_used(env, helper=ROOT / "bin/aws-vault.sh"):
+    def vault_used(env, helper=ROOT / "bin/aws-vault.sh", cwd=None):
+        # The helper creates the vault's directory, so never run it from the
+        # repo: a relative or literal-tilde path would land in the checkout.
         with tempfile.TemporaryDirectory() as tmp:
+            cwd = cwd or tmp
             stub_bin = Path(tmp, "bin")
             stub_bin.mkdir()
             record = Path(tmp, "argv")
@@ -215,7 +220,7 @@ class VaultHelperPathTests(unittest.TestCase):
             stub.chmod(0o755)
             run_env = {"PATH": "/usr/bin:/bin", "HOME": tmp,
                        "DIB7_VENV_BIN": str(stub_bin), **env}
-            subprocess.run([str(helper)], env=run_env,
+            subprocess.run([str(helper)], env=run_env, cwd=cwd,
                            stdin=subprocess.DEVNULL, capture_output=True,
                            check=False, timeout=60)
             argv = record.read_text().split("\n") if record.exists() else []
@@ -256,7 +261,7 @@ class VaultHelperBehaviorTests(unittest.TestCase):
 
     def run_helper(self, cwd=None, **env):
         result = subprocess.run([str(ROOT / "bin/aws-vault.sh")], env={**self.env, **env},
-                                cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+                                cwd=cwd or self.tmp, stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, check=False, timeout=60)
         calls = self.calls.read_text().splitlines() if self.calls.exists() else []
         return result, calls
