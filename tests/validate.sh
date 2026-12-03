@@ -171,6 +171,9 @@ import sys
 import yaml
 
 passfile = sys.argv[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, "bin")
+from reconcile_catalog_common import default_vault_path  # noqa: E402
 
 def load(vault):
     vault_bin = os.environ.get("DIB7_VENV_BIN", os.path.expanduser("~/.dib7/bin"))
@@ -182,73 +185,74 @@ def load(vault):
     ).stdout
     return yaml.safe_load(out)
 
-vsphere = load("vaults/vsphere.yml")
+vsphere = load(default_vault_path("vsphere.yml"))
 legacy_ok = all(str(vsphere.get(key) or "").strip()
                 for key in ("vcenter_hostname", "vcenter_username", "vcenter_password"))
 projects = vsphere.get("vsphere_projects") or {}
 if not legacy_ok and not projects:
-    raise SystemExit("vaults/vsphere.yml: neither the legacy flat vcenter_* "
+    raise SystemExit("vsphere.yml: neither the legacy flat vcenter_* "
                      "credentials nor vsphere_projects entries found")
 for name, entry in projects.items():
     for key in ("vcenter_hostname", "vcenter_username", "vcenter_password"):
         if not str(entry.get(key) or "").strip():
-            raise SystemExit(f"vaults/vsphere.yml: vsphere_projects[{name!r}] {key} missing or empty")
+            raise SystemExit(f"vsphere.yml: vsphere_projects[{name!r}] {key} missing or empty")
 
-ostack = load("vaults/openstack.yml")
+ostack = load(default_vault_path("openstack.yml"))
 projects = ostack.get("openstack_projects") or {}
 legacy = ostack.get("openstack_auth") or {}
 if not projects and not legacy:
-    raise SystemExit("vaults/openstack.yml: neither openstack_projects nor openstack_auth found")
+    raise SystemExit("openstack.yml: neither openstack_projects nor openstack_auth found")
 for name, entry in projects.items():
     for key in ("auth_url", "username", "password", "project_name"):
         if not str(entry.get(key) or "").strip():
-            raise SystemExit(f"vaults/openstack.yml: openstack_projects[{name!r}] {key} missing or empty")
+            raise SystemExit(f"openstack.yml: openstack_projects[{name!r}] {key} missing or empty")
     if str(entry.get("project_name")) != str(name):
-        raise SystemExit(f"vaults/openstack.yml: openstack_projects[{name!r}] project_name disagrees with its key")
+        raise SystemExit(f"openstack.yml: openstack_projects[{name!r}] project_name disagrees with its key")
 
-aws = load("vaults/aws.yml")
+aws = load(default_vault_path("aws.yml"))
 aws_projects = aws.get("aws_projects") or {}
 aws_entries = aws_projects.items() if aws_projects else (["legacy", aws],) if aws.get("aws_region") else []
 if not aws_entries:
-    raise SystemExit("vaults/aws.yml: neither aws_projects nor legacy aws_region found")
+    raise SystemExit("aws.yml: neither aws_projects nor legacy aws_region found")
 for name, entry in aws_entries:
     for key in ("aws_region", "s3_bucket", "vmimport_role_name"):
         if not str(entry.get(key) or "").strip():
-            raise SystemExit(f"vaults/aws.yml: aws_projects[{name!r}] {key} missing or empty")
+            raise SystemExit(f"aws.yml: aws_projects[{name!r}] {key} missing or empty")
     account = entry.get("aws_account_id", entry.get("account_id"))
     if account is not None and not str(account).strip():
-        raise SystemExit(f"vaults/aws.yml: aws_projects[{name!r}] account ID is empty")
+        raise SystemExit(f"aws.yml: aws_projects[{name!r}] account ID is empty")
 
-gcp = load("vaults/gcp.yml")
+gcp = load(default_vault_path("gcp.yml"))
 gcp_projects = gcp.get("gcp_projects") or {}
 gcp_entries = gcp_projects.items() if gcp_projects else (["legacy", gcp],) if gcp.get("gcp_project") else []
 if not gcp_entries:
-    raise SystemExit("vaults/gcp.yml: neither gcp_projects nor legacy gcp_project found")
+    raise SystemExit("gcp.yml: neither gcp_projects nor legacy gcp_project found")
 for name, entry in gcp_entries:
-    for key in ("gcp_project", "gcs_bucket", "gcp_import_location", "service_account_key"):
+    # gcp_import_location is optional: group_vars supplies the default.
+    for key in ("gcp_project", "gcs_bucket", "service_account_key"):
         if not str(entry.get(key) or "").strip():
-            raise SystemExit(f"vaults/gcp.yml: gcp_projects[{name!r}] {key} missing or empty")
+            raise SystemExit(f"gcp.yml: gcp_projects[{name!r}] {key} missing or empty")
     if gcp_projects and str(entry.get("gcp_project")) != str(name):
-        raise SystemExit(f"vaults/gcp.yml: gcp_projects[{name!r}] gcp_project disagrees with its key")
+        raise SystemExit(f"gcp.yml: gcp_projects[{name!r}] gcp_project disagrees with its key")
     try:
         client_email = json.loads(entry["service_account_key"]).get("client_email")
     except (TypeError, json.JSONDecodeError) as error:
-        raise SystemExit(f"vaults/gcp.yml: gcp_projects[{name!r}] service_account_key is not valid JSON: {error}")
+        raise SystemExit(f"gcp.yml: gcp_projects[{name!r}] service_account_key is not valid JSON: {error}")
     if not str(client_email or "").strip():
-        raise SystemExit(f"vaults/gcp.yml: gcp_projects[{name!r}] service_account_key.client_email missing or empty")
+        raise SystemExit(f"gcp.yml: gcp_projects[{name!r}] service_account_key.client_email missing or empty")
 
-azure = load("vaults/azure.yml")
+azure = load(default_vault_path("azure.yml"))
 azure_projects = azure.get("azure_projects") or {}
 if not azure_projects:
-    raise SystemExit("vaults/azure.yml: no azure_projects found")
+    raise SystemExit("azure.yml: no azure_projects found")
 for name, entry in azure_projects.items():
     for key in ("tenant_id", "subscription_id", "client_id", "client_secret",
                 "resource_group", "location", "storage_account"):
         if not str(entry.get(key) or "").strip():
-            raise SystemExit(f"vaults/azure.yml: azure_projects[{name!r}] {key} missing or empty")
+            raise SystemExit(f"azure.yml: azure_projects[{name!r}] {key} missing or empty")
     account = str(entry["storage_account"])
     if not (3 <= len(account) <= 24 and account.isascii() and account.isalnum() and account == account.lower()):
-        raise SystemExit(f"vaults/azure.yml: azure_projects[{name!r}] storage_account must be 3-24 lowercase letters and digits")
+        raise SystemExit(f"azure.yml: azure_projects[{name!r}] storage_account must be 3-24 lowercase letters and digits")
 PYTHON
     echo "  ok   vault schemas (vsphere/openstack/aws/gcp/azure)"
 else
@@ -271,19 +275,27 @@ rm -rf bin/__pycache__
 echo "== catalog schema =="
 if "$python_bin" - << 'PYTHON' ; then
 import json
+import sys
 from pathlib import Path
 from jsonschema import Draft202012Validator
-schema = json.loads(Path("catalogs/image-catalog.schema.json").read_text())
+schema = json.loads(Path("schema/image-catalog.schema.json").read_text())
 validator = Draft202012Validator(schema)
-for path in sorted(Path("catalogs").glob("*.json")):
-    if path.name == "image-catalog.schema.json":
-        continue
-    data = json.loads(path.read_text())
-    errors = sorted(validator.iter_errors(data), key=lambda error: list(error.path))
-    if errors:
-        raise SystemExit(f"{path}: {errors[0].message}")
+sys.dont_write_bytecode = True
+sys.path.insert(0, "bin")
+from reconcile_catalog_common import default_catalog_path  # noqa: E402
+# The live catalog, wherever it resolves. A fresh install has none yet, and
+# a mistyped DIB7_CATALOG_DIR finds none either, so say so instead of "ok".
+path = default_catalog_path()
+if not path.is_file():
+    print(f"  skip no catalog at {path}")
+    raise SystemExit(0)
+data = json.loads(path.read_text())
+errors = sorted(validator.iter_errors(data), key=lambda error: list(error.path))
+if errors:
+    raise SystemExit(f"{path}: {errors[0].message}")
+print(f"  ok   {path} matches the schema")
 PYTHON
-    echo "  ok   catalog JSON matches schema"
+    :
 else
     fail "catalog schema validation failed"
 fi

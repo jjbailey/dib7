@@ -13,6 +13,8 @@ import keystoneauth1.exceptions
 import openstack
 
 from reconcile_catalog_common import (
+    default_catalog_path,
+    default_vault_path,
     read_snapshot,
     read_vault,
     reconcile,
@@ -92,12 +94,11 @@ def project_name(connection):
         return None
 
 def main():
-    repo_dir = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path,
-                        default=repo_dir / "catalogs/image-catalog.json")
+                        default=default_catalog_path())
     parser.add_argument("--cloud", help="clouds.yaml entry, instead of OS_* or the vault")
-    parser.add_argument("--vault-file", type=Path, default=repo_dir / "vaults/openstack.yml",
+    parser.add_argument("--vault-file", type=Path, default=default_vault_path("openstack.yml"),
                         help="encrypted vault holding openstack_projects credentials")
     parser.add_argument("--region-name")
     parser.add_argument(

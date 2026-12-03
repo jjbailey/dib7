@@ -10,11 +10,14 @@ import os
 from pathlib import Path
 
 import google.auth
+import google.auth.exceptions
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 import requests
 
 from reconcile_catalog_common import (
+    default_catalog_path,
+    default_vault_path,
     read_snapshot,
     read_vault,
     reconcile,
@@ -71,14 +74,13 @@ def gcp_credentials(project, vault_file, credentials_file=None):
     return google.auth.default(scopes=SCOPES)
 
 def main():
-    repo_dir = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path,
-                        default=repo_dir / "catalogs/image-catalog.json")
+                        default=default_catalog_path())
     parser.add_argument("--project")
     parser.add_argument("--credentials-file", type=Path,
                         help="service-account JSON, instead of the environment or the vault")
-    parser.add_argument("--vault-file", type=Path, default=repo_dir / "vaults/gcp.yml",
+    parser.add_argument("--vault-file", type=Path, default=default_vault_path("gcp.yml"),
                         help="encrypted vault holding gcp_projects service accounts")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")
@@ -127,5 +129,7 @@ if __name__ == "__main__":
         ValueError,
         json.JSONDecodeError,
         requests.exceptions.RequestException,
+        # Missing or expired credentials: DefaultCredentialsError, RefreshError.
+        google.auth.exceptions.GoogleAuthError,
     ) as error:
         raise SystemExit(f"reconcile-catalog-gcp: {error}")

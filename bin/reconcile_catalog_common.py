@@ -21,6 +21,62 @@ import sys
 import tempfile
 from pathlib import Path
 
+# Control-host data lives under ARTIFACT_ROOT (default /work/dib7). A
+# directory's own variable wins; otherwise the ARTIFACT_ROOT location is used
+# when it exists, then the pre-ARTIFACT_ROOT location when that exists, and
+# the ARTIFACT_ROOT location again when neither does. A legacy vault directory
+# must contain at least one YAML vault file. The catalog check is on the file.
+# group_vars/all/main.yml and
+# bin/edit-vault.sh resolve the same paths the same way.
+DEFAULT_ARTIFACT_ROOT = "/work/dib7"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CATALOG_FILE = "image-catalog.json"
+
+def artifact_root():
+    return Path(os.environ.get("ARTIFACT_ROOT") or DEFAULT_ARTIFACT_ROOT)
+
+def _first_existing(exists, preferred, legacy):
+    for candidate in (preferred, legacy):
+        if exists(candidate):
+            return candidate
+    return preferred
+
+def default_vault_dir():
+    """$DIB7_VAULT_DIR, else $ARTIFACT_ROOT/vaults, else the repo's vaults/."""
+    override = os.environ.get("DIB7_VAULT_DIR")
+    if override:
+        return Path(override)
+    preferred = artifact_root() / "vaults"
+    legacy = REPO_ROOT / "vaults"
+    if not preferred.is_dir() and any(path.is_file() for path in legacy.glob("*.yml")):
+        return legacy
+    return preferred
+
+def default_vault_path(filename):
+    return default_vault_dir() / filename
+
+def default_catalog_path():
+    """$DIB7_CATALOG_DIR, else $ARTIFACT_ROOT/catalogs, else the repo's catalogs/."""
+    override = os.environ.get("DIB7_CATALOG_DIR")
+    if override:
+        return Path(override) / CATALOG_FILE
+    return _first_existing(Path.is_file, artifact_root() / "catalogs" / CATALOG_FILE,
+                           REPO_ROOT / "catalogs" / CATALOG_FILE)
+
+def describe_error(error):
+    """A one-line message for a top-level failure.
+
+    For a failed command, name the program and show its stderr: the AWS CLI
+    and PowerCLI explain expired sessions and bad passwords there. The full
+    command line is left out; for vSphere it is the whole PowerShell script.
+    """
+    if isinstance(error, subprocess.CalledProcessError):
+        program = Path(str(error.cmd[0] if isinstance(error.cmd, (list, tuple)) else error.cmd)).name
+        detail = (error.stderr or "").strip() if isinstance(error.stderr, str) else ""
+        message = f"{program} exited with status {error.returncode}"
+        return f"{message}: {detail}" if detail else message
+    return str(error)
+
 def now_utc():
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -127,7 +183,7 @@ def _vault_password_file():
         if not path.is_file():
             raise ValueError(f"VAULT_PASSWORD_FILE does not name a readable file: {path}")
         return path
-    default = Path.home() / ".ssh" / "dib-vault-pass"
+    default = Path.home() / ".dib-vault-pass"
     return default if default.is_file() else None
 
 def _ansible_vault_binary():

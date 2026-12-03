@@ -21,6 +21,18 @@
     # import-ova-vsphere-template.yml and recreate-vsphere-template.yml.
     - name: Build the image
       block:
+        # The stamps go first and are removed unconditionally, before anything
+        # that can fail: from here until the build succeeds there is no
+        # artifact any later stage should touch, and dropping the convert stamp
+        # too stops a half-refreshed build_dir from looking converted.
+        - name: Remove the previous build's stamps
+          ansible.builtin.file:
+            path: "{{ build_dir }}/{{ item }}"
+            state: absent
+          loop:
+            - "{{ build_stamp_file }}"
+            - "{{ convert_stamp_file }}"
+
         - name: Clean up old loop devices and mounts
           ansible.builtin.script: "{{ playbook_dir }}/../bin/cleanup-dib-build.sh"
           environment:
@@ -30,10 +42,6 @@
           become: true
           changed_when: false
 
-        # The stamps go first and are removed unconditionally: from here until
-        # the build succeeds there is no artifact any later stage should touch,
-        # and dropping the convert stamp too stops a half-refreshed build_dir
-        # from looking converted.
         # Keep the previous build's log for post-hoc debugging; the next task
         # removes the current one.
         - name: Keep the previous build log
@@ -46,8 +54,6 @@
             path: "{{ build_dir }}/{{ item }}"
             state: absent
           loop:
-            - "{{ build_stamp_file }}"
-            - "{{ convert_stamp_file }}"
             - "{{ image_name }}.{{ image_type }}"
             - "{{ image_name }}.log"
 

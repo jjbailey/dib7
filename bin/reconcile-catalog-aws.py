@@ -13,6 +13,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from reconcile_catalog_common import (
+    default_catalog_path,
+    default_vault_path,
+    describe_error,
     read_snapshot,
     read_vault,
     reconcile,
@@ -149,15 +152,14 @@ def live_ami_ids(region, ami_ids, credentials=None):
     return live
 
 def main():
-    repo_dir = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path,
-                        default=repo_dir / "catalogs/image-catalog.json")
+                        default=default_catalog_path())
     parser.add_argument("--region")
     parser.add_argument("--project", "--account-id", dest="project",
                         help="only reconcile this AWS account/project")
     parser.add_argument("--profile", help="aws CLI profile, instead of AWS_* or the vault")
-    parser.add_argument("--vault-file", type=Path, default=repo_dir / "vaults/aws.yml",
+    parser.add_argument("--vault-file", type=Path, default=default_vault_path("aws.yml"),
                         help="encrypted vault holding aws_projects credentials")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")
@@ -246,4 +248,4 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError, KeyError) as error:
-        raise SystemExit(f"reconcile-catalog-aws: {error}")
+        raise SystemExit(f"reconcile-catalog-aws: {describe_error(error)}")

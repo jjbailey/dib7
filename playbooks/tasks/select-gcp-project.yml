@@ -51,6 +51,7 @@
       gcp_import_location: "{{ gcp_import_location }}"
       service_account_key: "{{ service_account_key }}"
     gcp_target_project_name: "legacy"
+  no_log: true
   when:
     - not (gcp_target_project_explicit | bool)
     - gcp_target_project_name is not defined
@@ -82,18 +83,20 @@
       - gcp_project_config is defined
       - gcp_project_config.gcp_project is defined and (gcp_project_config.gcp_project | string | trim | length) > 0
       - gcp_project_config.gcs_bucket is defined and (gcp_project_config.gcs_bucket | string | trim | length) > 0
-      - gcp_project_config.gcp_import_location is defined and (gcp_project_config.gcp_import_location | string | trim | length) > 0
+      # An entry may leave gcp_import_location out and take the group_vars default.
+      - (gcp_project_config.gcp_import_location | default(gcp_import_location, true) | string | trim | length) > 0
       - gcp_project_config.service_account_key is defined and (gcp_project_config.service_account_key | string | trim | length) > 0
     fail_msg: >-
-      The selected GCP project must define gcp_project, gcs_bucket,
-      gcp_import_location, and service_account_key.
+      The selected GCP project must define gcp_project, gcs_bucket, and
+      service_account_key, and gcp_import_location must be set in the entry
+      or in group_vars.
   no_log: true
 
 - name: Normalize the selected GCP project values
   ansible.builtin.set_fact:
     gcp_project: "{{ gcp_project_config.gcp_project | string }}"
     gcs_bucket: "{{ gcp_project_config.gcs_bucket | string }}"
-    gcp_import_location: "{{ gcp_project_config.gcp_import_location | string }}"
+    gcp_import_location: "{{ gcp_project_config.gcp_import_location | default(gcp_import_location, true) | string }}"
     service_account_key: >-
       {{ gcp_project_config.service_account_key
          if gcp_project_config.service_account_key is string

@@ -53,11 +53,20 @@ param(
 
     [string]$vCenterServer,
     [string]$vCenterUser,
-    [SecureString]$vCenterPassword
+    [SecureString]$vCenterPassword,
+    [ValidatePattern('^[0-9a-fA-F]{40}$')]
+    [string]$ExpectedOvaSha1
 )
 
 # Fail before writing markers or reporting success on any PowerCLI error.
 $ErrorActionPreference = 'Stop'
+
+# True when a library item's Description records this SHA1. The hash may sit
+# anywhere as a whole token, so whitespace or formatting that vCenter adds does
+# not defeat the check. Keep in step with import-ova-vsphere-template.ps1.
+function Test-DescriptionSha1([string]$Description, [string]$Sha1) {
+    $Description -match "(?i)(^|[^0-9a-f])$Sha1([^0-9a-f]|$)"
+}
 
 # Use command line parameters if provided, otherwise fall back to environment variables
 if (-not $vCenterServer) { $vCenterServer = $env:vcenter_hostname }
@@ -126,7 +135,11 @@ try {
 
     # Calculate SHA1 hash for integrity verification
     $sha1Hash = Get-FileHash -Algorithm SHA1 $ovaPath
-    $notes = "$($sha1Hash.Hash.ToLower())  $ovaName"
+    $sha1 = $sha1Hash.Hash.ToLowerInvariant()
+    if ($ExpectedOvaSha1 -and $sha1 -ne $ExpectedOvaSha1) {
+        throw "Local OVA '$ovaPath' changed after its checksum was recorded. Retry the import."
+    }
+    $notes = "$sha1  $ovaName"
     Write-Verbose "SHA1 hash calculated: $($sha1Hash.Hash.ToLower())"
 
     # Check if content library exists
@@ -144,16 +157,23 @@ try {
     # Include vCenter as well as library; legacy unscoped markers do not match.
     $markerPath = "$ovaPath.imported"
     $expectedMarker = "$($sha1Hash.Hash.ToLower())  $($vCenterServer.ToLowerInvariant())  $library"
-    $existingItem = Get-ContentLibraryItem -ContentLibrary $contentLibrary -Name $ovaName -ErrorAction SilentlyContinue
+    $itemMatches = @(Get-ContentLibraryItem -ContentLibrary $contentLibrary -Name $ovaName -ErrorAction SilentlyContinue |
+        Where-Object Name -eq $ovaName)
+    if ($itemMatches.Count -gt 1) {
+        throw "Found multiple library items named '$ovaName'. Select a library with a unique item name."
+    }
+    $existingItem = $itemMatches | Select-Object -First 1
     $recordedNotes = if ($existingItem) { [string]$existingItem.Description } else { '' }
-    $notesMatch = $recordedNotes -and ($recordedNotes -match [regex]::Escape($sha1Hash.Hash.ToLower()))
+    $notesMatch = Test-DescriptionSha1 $recordedNotes $sha1
     $markerMatch = $false
     if (Test-Path -LiteralPath $markerPath) {
         $markerContent = [string](Get-Content -LiteralPath $markerPath -Raw -ErrorAction SilentlyContinue)
         $markerMatch = ($markerContent.Trim() -eq $expectedMarker)
     }
 
-    if ($existingItem -and ($notesMatch -or $markerMatch)) {
+    # A local marker cannot establish the identity of a current remote item
+    # for a catalog entry. Keep it as a fallback for direct, uncataloged runs.
+    if ($existingItem -and ($notesMatch -or ($markerMatch -and -not $ExpectedOvaSha1))) {
         Write-Host "Content library item '$ovaName' already matches this OVA (SHA1 $($sha1Hash.Hash.ToLower())); skipping upload."
         Set-Content -LiteralPath $markerPath -Value $expectedMarker -NoNewline -ErrorAction SilentlyContinue
         return
@@ -176,7 +196,16 @@ try {
     }
 
     Write-Verbose "Importing OVA file into Content Library..."
-    New-ContentLibraryItem @params
+    $importedItem = New-ContentLibraryItem @params
+    # A cataloged run is verified later by the template stage against this
+    # Description, so it must hold the SHA1. Retry once, then fail here with the
+    # cause instead of failing every later template run.
+    if ($ExpectedOvaSha1 -and -not (Test-DescriptionSha1 ([string]$importedItem.Description) $sha1)) {
+        $importedItem = Set-ContentLibraryItem -ContentLibraryItem $importedItem -Notes $notes -ErrorAction Stop
+        if (-not (Test-DescriptionSha1 ([string]$importedItem.Description) $sha1)) {
+            throw "vCenter did not keep SHA1 $sha1 in the Description of library item '$ovaName' (now '$($importedItem.Description)'). The template stage cannot verify the item without it."
+        }
+    }
     Set-Content -LiteralPath $markerPath -Value $expectedMarker -NoNewline -ErrorAction SilentlyContinue
     Write-Host "Successfully imported OVA '$ovaFile' as '$ovaName' into Content Library '$library'."
 }

@@ -15,6 +15,10 @@ if [ ! -f $CONF ] ; then
     exit 0
 fi
 
+# These settings are for the build only. Keep the original so
+# finalise.d/99-dnf-conf-restore can put it back before the image ships.
+[ -e $CONF.dib7-orig ] || cp -p $CONF $CONF.dib7-orig
+
 # Set KEY=VALUE in the [main] section, replacing any existing setting.
 set_dnf_opt() {
     local key=$1 value=$2

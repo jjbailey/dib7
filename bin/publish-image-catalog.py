@@ -20,7 +20,7 @@ REQUIRED = {
 PROVIDERS = {"aws", "azure", "gcp", "openstack", "vsphere"}
 STATUSES = {"published", "retired"}
 ENTRY_SCHEMA = json.loads(
-    (pathlib.Path(__file__).resolve().parent.parent / "catalogs" / "image-catalog.schema.json")
+    (pathlib.Path(__file__).resolve().parent.parent / "schema" / "image-catalog.schema.json")
     .read_text(encoding="utf-8")
 )["properties"]["images"]["items"]
 ENTRY_VALIDATOR = Draft202012Validator(ENTRY_SCHEMA)

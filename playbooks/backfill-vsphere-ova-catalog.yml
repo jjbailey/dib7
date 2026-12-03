@@ -23,8 +23,9 @@
 #   ansible-playbook playbooks/backfill-vsphere-ova-catalog.yml --ask-vault-pass
 #   ansible-playbook playbooks/backfill-vsphere-ova-catalog.yml -l debian --ask-vault-pass
 #
-# Nothing is published for a host whose stamps do not prove the import
-# happened, so running it against a half-finished build dir is safe.
+# Nothing is published for a host unless its marker names the selected vCenter
+# and library and records the SHA1 of the OVA now in build_dir, so running it
+# against a half-finished build dir is safe.
 
 - name: Backfill vSphere image catalog entries
   hosts: "{{ target_hosts | default('all') }}"
@@ -75,8 +76,29 @@
 
         - name: Extract the import target from the marker
           ansible.builtin.set_fact:
+            imported_sha1: "{{ marker_fields[0] | lower }}"
             imported_vcenter: "{{ marker_fields[1] }}"
             imported_library: "{{ marker_fields[2] }}"
+
+        # Neither a rebuild nor a convert removes the marker, and a failed
+        # import can remove the library item and leave the old marker behind.
+        # The marker only proves an import of the OVA whose SHA1 it records.
+        - name: Hash the current OVA
+          ansible.builtin.stat:
+            path: "{{ build_dir }}/{{ ova_file }}"
+            checksum_algorithm: sha1
+          register: current_ova
+
+        - name: Fail if the marker was written for a different OVA
+          ansible.builtin.fail:
+            msg: >-
+              {{ ova_file }}.imported records SHA1 {{ imported_sha1 }}, but the
+              current {{ ova_file }} is
+              {{ current_ova.stat.checksum | default('missing') }}. The OVA was
+              rebuilt after that import; re-import it instead of backfilling.
+          when: >-
+            not current_ova.stat.exists
+            or current_ova.stat.checksum != imported_sha1
 
         - name: Fail if the marker hostname differs from the selected vCenter
           ansible.builtin.fail:
@@ -134,6 +156,7 @@
             catalog_supersede: true
             catalog_boot_mode: "{{ image_boot_mode }}"
             catalog_version: "{{ backfill_version }}"
+            catalog_ova_sha1: "{{ imported_sha1 }}"
             catalog_scope:
               content_library: "{{ vsphere_content_library }}"
               vcenter: "{{ vsphere_target_name }}"

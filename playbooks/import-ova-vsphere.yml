@@ -46,63 +46,8 @@
 
     - name: Import the OVA
       block:
-        # The gate that stops an OVA left over from an earlier run reaching the
-        # content library. Without it a host whose build or conversion never ran
-        # this time still has last run's .ova sitting in build_dir, and it gets
-        # published as though it were fresh.
-        - name: Require an OVA converted by this run
-          ansible.builtin.include_tasks: verify-stamp.yml
-          vars:
-            stamp_file: "{{ convert_stamp_file }}"
-            stamp_producer: convert-qcow2-to-ova
-
-        - name: Verify source OVA file exists
-          ansible.builtin.stat:
-            path: "{{ build_dir }}/{{ ova_file }}"
-          delegate_to: localhost
-          register: ova_stat
-
-        - name: Fail if source OVA file is missing or empty on localhost
-          ansible.builtin.fail:
-            msg: "Source OVA file {{ build_dir }}/{{ ova_file }} is missing or empty on localhost"
-          when: not ova_stat.stat.exists or not ova_stat.stat.isreg or (ova_stat.stat.size | default(0) | int) == 0
-
-        - name: Initiate import process
-          ansible.builtin.command:
-            argv:
-              - pwsh
-              - "{{ playbook_dir }}/../bin/import-ova-vsphere.ps1"
-              - "-library"
-              - "{{ vsphere_content_library }}"
-              - "-ova"
-              - "{{ build_dir }}/{{ ova_file }}"
-            # The password goes in on stdin, not environment: Ansible runs the
-            # module as sh -c 'VAR=... python ...', which would leave it readable
-            # in ps for the whole upload (same reason as Azure's module_defaults).
-            stdin: "{{ vcenter_password }}"
-          delegate_to: localhost
-          register: import_result
-          changed_when: import_result.rc == 0
-          no_log: true
-          environment:
-            vcenter_hostname: "{{ vcenter_hostname }}"
-            vcenter_username: "{{ vcenter_username }}"
-            vcenter_password_stdin: "1"
-
-        # Coexists with the content_library_template entry published by
-        # import-ova-vsphere-template.yml: artifact_type is part of the catalog
-        # dedup key, so both survive. Consumers filter on it.
-        - name: Publish vSphere OVA to image catalog
-          ansible.builtin.include_tasks: publish-image-catalog.yml
-          vars:
-            catalog_provider: vsphere
-            catalog_artifact_id: "{{ ova_file }}"
-            catalog_artifact_type: content_library_ova
-            catalog_supersede: true
-            catalog_boot_mode: "{{ image_boot_mode }}"
-            catalog_scope:
-              content_library: "{{ vsphere_content_library }}"
-              vcenter: "{{ vsphere_target_name }}"
+        - name: Import and publish the content library OVA
+          ansible.builtin.include_tasks: tasks/import-vsphere-library-ova.yml
 
         # Last task in the block, so a host only counts as succeeded if the
         # import and the catalog publish both worked.

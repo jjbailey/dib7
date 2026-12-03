@@ -32,16 +32,16 @@
             stamp_file: "{{ build_stamp_file }}"
             stamp_producer: build-qcow2
 
-        - name: Create temp file for service account key
+        - name: Create private workspace for gcloud configuration and credentials
           ansible.builtin.tempfile:
-            state: file
-            suffix: .json
-          register: sa_key_file
+            state: directory
+            prefix: dib7-gcloud-
+          register: gcloud_workspace
 
         - name: Write service account key to temp file
           ansible.builtin.copy:
             content: "{{ service_account_key }}"
-            dest: "{{ sa_key_file.path }}"
+            dest: "{{ gcloud_workspace.path }}/service-account.json"
             mode: "0600"
           no_log: true
 
@@ -52,20 +52,8 @@
               - auth
               - activate-service-account
               - --key-file
-              - "{{ sa_key_file.path }}"
+              - "{{ gcloud_workspace.path }}/service-account.json"
           changed_when: false
-          no_log: true
-
-        # Derived from the key content rather than a follow-up `gcloud config
-        # get-value account` call, so a transient failure of that call can't
-        # leave the always-block revoke without an account to revoke while
-        # the key file has already been deleted.
-        - name: Record the activated gcloud account for later revocation
-          ansible.builtin.set_fact:
-            gcloud_active_account: >-
-              {{ service_account_key.client_email
-                 if service_account_key is mapping
-                 else (service_account_key | from_json).client_email }}
           no_log: true
 
         - name: Verify source file exists
@@ -368,6 +356,11 @@
           ansible.builtin.set_fact:
             stage_succeeded: true
 
+      environment:
+        CLOUDSDK_CONFIG: "{{ gcloud_workspace.path | default('') }}"
+        # Let gcloud initialize the new directory's default configuration.
+        CLOUDSDK_ACTIVE_CONFIG_NAME: ""
+
       rescue:
         - name: Record that the import failed
           ansible.builtin.set_fact:
@@ -392,26 +385,11 @@
               gs://{{ gcs_bucket }}/{{ qcow2_file }}{{ '' if gcp_delete_qcow2_after_import | default(false) | bool else ' for debugging/retry' }}.
 
       always:
-        - name: Remove temp service account key file
+        - name: Remove temporary gcloud configuration and credentials
           ansible.builtin.file:
-            path: "{{ sa_key_file.path }}"
+            path: "{{ gcloud_workspace.path }}"
             state: absent
-          when: sa_key_file is defined and sa_key_file.path is defined
-
-        - name: Revoke the service account credential from the gcloud config
-          ansible.builtin.command:
-            argv:
-              - gcloud
-              - auth
-              - revoke
-              - "{{ gcloud_active_account }}"
-          register: gcloud_revoke
-          changed_when: gcloud_revoke.rc == 0
-          failed_when: false
-          when:
-            - gcloud_active_account is defined
-            - gcloud_active_account != ''
-            - "'gserviceaccount.com' in gcloud_active_account"
+          when: gcloud_workspace.path is defined
 
 - name: Report import results
   hosts: "{{ target_hosts | default('all') }}"

@@ -9,7 +9,15 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from reconcile_catalog_common import read_snapshot, read_vault, reconcile, report_credentials
+from reconcile_catalog_common import (
+    default_catalog_path,
+    default_vault_path,
+    describe_error,
+    read_snapshot,
+    read_vault,
+    reconcile,
+    report_credentials,
+)
 
 CREDENTIAL_FIELDS = ("vcenter_hostname", "vcenter_username", "vcenter_password")
 
@@ -23,7 +31,14 @@ Connect-VIServer -Server $server -Credential $credential | Out-Null
 try {
   $contentLibrary = Get-ContentLibrary -Name $library
   $items = @(Get-ContentLibraryItem -ContentLibrary $contentLibrary | ForEach-Object { [string]$_.Name })
-  $templates = @(Get-Template | ForEach-Object { [string]$_.Name })
+  # Template names are unique only per folder, so look where the playbooks put
+  # them. A same-named template elsewhere must not keep a stale row alive.
+  $folderName = $env:vsphere_template_folder
+  $folders = @(Get-Folder -Name $folderName -Type VM | Where-Object Name -eq $folderName)
+  if ($folders.Count -ne 1) {
+    throw "Expected exactly one inventory folder named '$folderName', found $($folders.Count). Pass --template-folder."
+  }
+  $templates = @(Get-Template -Location $folders[0] -NoRecursion | ForEach-Object { [string]$_.Name })
   [pscustomobject]@{ library_items = $items; templates = $templates } | ConvertTo-Json -Compress
 } finally {
   Disconnect-VIServer -Server $server -Confirm:$false | Out-Null
@@ -60,6 +75,19 @@ def vcenter_environment(vcenter, vault_file):
     """
     exported = {name: os.environ.get(name) or os.environ.get(name.upper()) for name in CREDENTIAL_FIELDS}
     if all(exported.values()):
+        # Exported credentials left over from another vCenter would reconcile
+        # this vCenter's rows against the wrong library. When --vcenter names a
+        # vault key rather than the exported hostname, the vault says which
+        # hostname that key is; without it the target cannot be confirmed.
+        hostname = exported["vcenter_hostname"].lower()
+        if vcenter and hostname != vcenter.lower():
+            document = read_vault(vault_file) if vault_file else None
+            selected = vault_vcenter(document, vcenter) if document is not None else None
+            if selected is None or hostname != str(selected[1].get("vcenter_hostname") or "").lower():
+                raise ValueError(
+                    f"exported vcenter_hostname {exported['vcenter_hostname']} is not confirmed "
+                    f"to be vCenter {vcenter}; unset the vcenter_* variables or export the "
+                    "matching ones")
         report_credentials("vSphere", "vcenter_* environment")
         return exported
     document = read_vault(vault_file) if vault_file else None
@@ -77,7 +105,7 @@ def vcenter_environment(vcenter, vault_file):
     report_credentials("vSphere", f"{Path(vault_file).name} {key}")
     return values
 
-def query_live_artifacts(library, vcenter=None, vault_file=None):
+def query_live_artifacts(library, vcenter=None, vault_file=None, template_folder="Templates"):
     credentials = vcenter_environment(vcenter, vault_file)
     env = os.environ.copy()
     env.update(credentials)
@@ -85,6 +113,7 @@ def query_live_artifacts(library, vcenter=None, vault_file=None):
     for name in ("vcenter_password", "VCENTER_PASSWORD"):
         env.pop(name, None)
     env["vsphere_catalog_library"] = library
+    env["vsphere_template_folder"] = template_folder
     result = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL_QUERY],
                             input=credentials["vcenter_password"] + "\n",
                             capture_output=True, text=True, check=True, env=env)
@@ -95,13 +124,15 @@ def query_live_artifacts(library, vcenter=None, vault_file=None):
     return set(document.get("library_items", [])), set(document.get("templates", []))
 
 def main():
-    repo_dir = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path,
-                        default=repo_dir / "catalogs/image-catalog.json")
+                        default=default_catalog_path())
     parser.add_argument("--library")
     parser.add_argument("--vcenter", help="only reconcile entries for this vCenter key/hostname")
-    parser.add_argument("--vault-file", type=Path, default=repo_dir / "vaults/vsphere.yml",
+    parser.add_argument("--template-folder", default="Templates",
+                        help="inventory folder holding the templates; match the playbooks' "
+                             "vsphere_template_folder (default: %(default)s)")
+    parser.add_argument("--vault-file", type=Path, default=default_vault_path("vsphere.yml"),
                         help="encrypted vault holding vCenter credentials")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")
@@ -149,7 +180,7 @@ def main():
         raise ValueError("catalog contains multiple vSphere vCenters; provide --vcenter")
     else:
         vcenter = next(iter(vcenters)) if len(vcenters) == 1 else None
-    library_items, templates = query_live_artifacts(library, vcenter, args.vault_file)
+    library_items, templates = query_live_artifacts(library, vcenter, args.vault_file, args.template_folder)
 
     def scope_match(image):
         image_scope = image.get("scope") or {}
@@ -175,7 +206,8 @@ def main():
                 "unsupported vSphere artifact type: " + image["artifact_type"])
         if not present:
             stale.append((image, "artifact not found"))
-    print(f"vSphere scope: vcenter={vcenter or 'unscoped'}, content_library={library}")
+    print(f"vSphere scope: vcenter={vcenter or 'unscoped'}, content_library={library}, "
+          f"template_folder={args.template_folder}")
     reconcile(args.catalog, "vsphere", stale, retired, scope_match, library, args.dry_run, args.force)
 
     return 0
@@ -184,4 +216,4 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as error:
-        raise SystemExit(f"reconcile-catalog-vsphere: {error}")
+        raise SystemExit(f"reconcile-catalog-vsphere: {describe_error(error)}")
