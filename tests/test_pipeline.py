@@ -465,10 +465,22 @@ fi
                         if optional_failure:
                             self.assertIn('WARNING: could not install:', result.stderr)
 
-            for distro in ('debian', 'ubuntu'):
-                hook = ROOT / 'elements' / f'custom-{distro}' / 'post-install.d/10-packages'
+    def test_extra_packages_require_chrony(self):
+        hooks = [ROOT / 'elements' / f'custom-{distro}' / 'post-install.d/10-packages'
+                 for distro in ('debian', 'ubuntu')]
+        # The public checkout intentionally excludes these site-specific hooks.
+        if not any(hook.exists() for hook in hooks):
+            self.skipTest('site-specific package hooks are not included in this checkout')
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for command, script in [('apt-get', 'exit 0'), ('dpkg-query', 'exit 1')]:
+                path = directory / command
+                path.write_text(f'#!/bin/bash\n{script}\n')
+                path.chmod(0o755)
+            for hook in hooks:
+                self.assertTrue(hook.is_file(), f'missing package hook: {hook}')
                 env = {**os.environ, 'PATH': f'{directory}:/usr/bin:/bin',
-                       'TEST_MISSING_PACKAGE': 'chrony', 'DIB_RELEASE': 'bookworm'}
+                       'DIB_RELEASE': 'bookworm'}
                 result = subprocess.run(['bash', str(hook)], env=env, text=True,
                                         capture_output=True, timeout=30)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
