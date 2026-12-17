@@ -31,6 +31,9 @@
 
     - name: Import OVA to AMI
       environment: "{{ aws_task_env | default({}) }}"
+      # Module parameters stay out of the shell command line visible in ps.
+      module_defaults:
+        group/amazon.aws.aws: "{{ aws_module_defaults | default({}) }}"
       block:
         - name: Require an OVA converted by this run
           ansible.builtin.include_tasks: verify-stamp.yml

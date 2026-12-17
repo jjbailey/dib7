@@ -350,6 +350,15 @@ else
     fail "focused unit tests failed"
 fi
 
+echo "== ansible lint =="
+if [ ! -x "$venv_bin/ansible-lint" ] ; then
+    fail "ansible-lint is missing; install requirements-dev.txt in $venv_root"
+elif PATH="$venv_bin:$PATH" "$venv_bin/ansible-lint" playbooks/ ; then
+    echo "  ok   ansible-lint"
+else
+    fail "ansible-lint reported violations"
+fi
+
 if [ "$failures" -ne 0 ] ; then
     echo "Validation FAILED: $failures problem(s)." >&2
     exit 1

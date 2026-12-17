@@ -36,9 +36,21 @@ if ! apt-get -m -y $DPKG_OPTS install $PACKAGES ; then
         apt-get -m -y $DPKG_OPTS install "$pkg" || FAILED="$FAILED $pkg"
     done
     if [ -n "$FAILED" ] ; then
-        echo "10-packages: ERROR: could not install:$FAILED" >&2
-        exit 0
+        echo "10-packages: WARNING: could not install:$FAILED" >&2
     fi
+fi
+
+# These packages provide first boot, disk growth, remote access and guest tools.
+# Verify the installed state even after apt's --fix-missing reports success.
+REQUIRED_PACKAGES="cloud-guest-utils cloud-init lvm2 openssh-server open-vm-tools qemu-guest-agent"
+MISSING=""
+for pkg in $REQUIRED_PACKAGES ; do
+    status=$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)
+    [ "$status" = installed ] || MISSING="$MISSING $pkg"
+done
+if [ -n "$MISSING" ] ; then
+    echo "10-packages: ERROR: required packages not installed:$MISSING" >&2
+    exit 1
 fi
 
 exit 0

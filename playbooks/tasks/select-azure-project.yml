@@ -14,7 +14,7 @@
 #
 # Sets azure_* facts plus azure_module_defaults, the credentials the import
 # playbook hands to every azure.azcollection module through module_defaults.
-# Unlike aws_task_env, credentials deliberately do not go through environment:
+# Credentials deliberately do not go through environment:
 # Ansible runs each module under `sh -c 'VAR=... python ...'`, which leaves
 # AZURE_SECRET readable in `ps` for as long as a multi-GB upload takes. As a
 # module parameter the secret travels inside the module payload, and the
