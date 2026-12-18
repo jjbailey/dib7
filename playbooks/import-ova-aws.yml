@@ -44,6 +44,8 @@
         - name: Verify OVA file exists
           ansible.builtin.stat:
             path: "{{ build_dir }}/{{ ova_file }}"
+            get_checksum: false
+            get_mime: false
           register: ova_stat
 
         - name: Fail if OVA file is missing or empty

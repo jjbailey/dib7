@@ -63,6 +63,8 @@
         - name: Verify source file exists
           ansible.builtin.stat:
             path: "{{ build_dir }}/{{ qcow2_file }}"
+            get_checksum: false
+            get_mime: false
           register: qcow2_stat
 
         - name: Fail if source QCOW2 file is missing or empty
