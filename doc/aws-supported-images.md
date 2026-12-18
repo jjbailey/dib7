@@ -2,7 +2,7 @@
 
 Mirrors the Linux/Unix rows in the "Operating systems supported by VM
 Import/Export" table in the AWS docs. Last checked against upstream on
-2026-11-21. The table also contains Windows rows, which this page omits. Treat
+2026-12-18. The table also contains Windows rows, which this page omits. Treat
 DIB7 target releases not listed in the coverage table below as off-matrix for
 this pipeline, even if a local import happens to work.
 
@@ -15,7 +15,8 @@ matters. An import whose kernel is off the matrix comes back as
 ## General constraints
 
 - ARM64 VMs are not supported. Every build here is amd64, so this is moot today.
-- i386 support ended 2026-04-01. Also moot here.
+- Imported Linux VMs must be 64-bit. AWS's [Linux limitations](https://docs.aws.amazon.com/vm-import/latest/userguide/limitations-image-importing.html)
+  state that 32-bit Linux images cannot be migrated.
 - Imported VMs should use distro default kernels; custom kernels may not convert.
 - Predictable network interface names are not supported. Handled by the
   `net.ifnames=0 biosdevname=0` arguments in `dib_bootloader_default_cmdline`.
@@ -41,6 +42,9 @@ CentOS 5–8 are EOL per AWS and are not recommended for new imports.
 
 ## Debian
 
+- Debian 6.0.0–6.0.8 — 2.6.32
+- Debian 7.0.0–7.8.0 — 3.2.0
+- Debian 10 — 4.19.0
 - Debian 11 — 5.10.0
 - Debian 12.2, 12.4, 12.7 — 6.1.0
 - Debian 13.6 — 6.12.0
@@ -52,6 +56,13 @@ image's point release and kernel against that row before importing.
 
 ## Fedora
 
+- Fedora 18 — 3.2.5
+- Fedora 19 — 3.9.5
+- Fedora 20 — 3.11.10
+- Fedora 37 — 6.0.7
+- Fedora 38 — 6.2.9
+- Fedora 39 — 6.5.6
+- Fedora 40 — 6.8.5
 - Fedora 41 — 6.11.4
 - Fedora 42 — 6.14.0
 - Fedora 43 — 6.17.1
@@ -107,8 +118,8 @@ RHEL 5 and 6 are EOL per AWS.
 - Ubuntu 25.10 — 6.17.0
 - Ubuntu 26.04 — 7.0.0
 
-Ubuntu 12.04–17.04 are EOL per AWS. VM Import/Export stopped supporting i386
-on 2026-04-01; the legacy entries are only relevant to supported 64-bit images.
+Ubuntu 12.04–17.04 are EOL per AWS; the legacy entries are only relevant to
+64-bit images.
 
 ## SUSE Linux Enterprise Server (SLES)
 
@@ -122,15 +133,15 @@ SLES 11 and 12 are EOL per AWS.
 
 <!-- markdownlint-disable MD013 -->
 
-| Build         | AWS                     | Notes                                                                                |
-| ------------- | ----------------------- | ------------------------------------------------------------------------------------ |
-| `centos10s`   | **Not listed**          | Upstream lists plain CentOS 9 only (no Stream 10 row)                                |
-| `debian1215`  | **Not listed**          | The rolling `bookworm` point release is not one of the listed 12.2 / 12.4 / 12.7     |
-| `debian1308`  | **Check point/kernel**  | AWS lists Debian 13.6 with kernel 6.12.0; verify the rolling `trixie` build matches  |
-| `fedora45`    | **Not listed**          | Upstream lists Fedora 41–43                                                          |
-| `rocky103`    | **Check point release** | Built as Rocky 10.3; AWS lists only Rocky 10.0–10.1, so confirm before relying on it |
-| `ubuntu24045` | Yes                     | Upstream lists Ubuntu 24.04                                                          |
-| `ubuntu26041` | Yes                     | Ubuntu 26.04 is listed with kernel 7.0.0; confirm the built kernel matches           |
+| Build         | AWS                    | Notes                                                                               |
+| ------------- | ---------------------- | ----------------------------------------------------------------------------------- |
+| `centos10s`   | **Not listed**         | Upstream lists plain CentOS 9 only (no Stream 10 row)                               |
+| `debian1215`  | **Check point/kernel** | Rolling `bookworm`; AWS lists 12.2 / 12.4 / 12.7 with kernel 6.1.0                  |
+| `debian1308`  | **Check point/kernel** | AWS lists Debian 13.6 with kernel 6.12.0; verify the rolling `trixie` build matches |
+| `fedora45`    | **Not listed**         | Upstream lists Fedora through 43                                                    |
+| `rocky103`    | **Not listed**         | Built as Rocky 10.3; AWS lists only Rocky 10.0–10.1                                 |
+| `ubuntu24045` | **Check kernel**       | Ubuntu 24.04 is listed with kernel 6.8.0 or 6.11.0; confirm the built kernel        |
+| `ubuntu26041` | **Check kernel**       | Ubuntu 26.04 is listed with kernel 7.0.0; confirm the built kernel matches          |
 
 <!-- markdownlint-enable MD013 -->
 

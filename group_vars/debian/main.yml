@@ -12,9 +12,9 @@ elements_base: "bootloader block-device-efi-lvm debian-minimal"
 # Published with each image so deployment tools can select the matching login.
 image_ssh_username: debian
 
-# VMware does not expose a Debian Trixie (13) guest ID even at vmx-21, so use
-# the closest supported identifier. debian12_64Guest requires hardware version
-# vmx-20 or newer (see the vmx-20 pin in templates/ovf-file.j2).
+# Use the Debian 12 guest ID for compatibility with older vSphere targets.
+# VMware added debian13_64Guest in vSphere API 9.0. debian12_64Guest requires
+# hardware version vmx-20 or newer (see the pin in templates/ovf-file.j2).
 vm_os_type: "debian12_64Guest"
 
 # Match the compatibility guest ID above for VMware import metadata.

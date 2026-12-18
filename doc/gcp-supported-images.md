@@ -2,7 +2,7 @@
 
 Mirrors the Linux distribution rows relevant to DIB7 and selected comparison
 families in the Migrate to Virtual Machines image-import table. Checked against
-upstream on 2026-11-21 (no upstream "last updated" date was visible). AlmaLinux,
+upstream on 2026-12-18. AlmaLinux,
 RHEL, and Oracle Linux are included for reference even though DIB7 does not
 currently build them. The upstream table also includes SLES 12 SP5 / 15 SP5–SP7
 / 16 and Windows rows, which are omitted here.
@@ -20,14 +20,17 @@ different support matrix and is not what this repo uses.
   runs on Compute Engine. There is a skip toggle, but it is not recommended.
 - Accepted formats include QCOW2, which is why this playbook uploads the qcow2
   directly rather than converting to VMDK the way the vSphere and AWS paths do.
-  VMDK is documented as faster, if import time ever becomes a concern.
-- 64-bit x86 only.
+  Google [recommends VMDK](https://docs.cloud.google.com/migrate/virtual-machines/docs/5.0/migrate/image_import#supported_formats)
+  for faster imports.
+- The image-import table also lists Arm support for selected distributions;
+  see the [import limitations](https://docs.cloud.google.com/migrate/virtual-machines/docs/5.0/migrate/image_import#limitations)
+  for regional restrictions. This repository currently builds x86-64 images.
 - The upstream tables carry a "BIOS to UEFI conversion supported" column. That
   is an opt-in security upgrade for BIOS-booting source VMs, not a constraint on
   images that are already UEFI. Every image in this repo is built UEFI-native
   from `block-device-efi-config.yml`, so that column does not apply.
-- Distributions absent from the table are not declared unsupported. Google takes
-  requests at <m2vm-os-support-request@google.com>.
+- Distributions absent from the table are not listed as supported. Google takes
+  support requests at <m2vm-os-support-request@google.com>.
 
 ## AlmaLinux
 
@@ -94,23 +97,23 @@ images.
 | Build         | GCP                     | Notes                                                                                                        |
 | ------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `centos10s`   | Yes                     | CentOS Stream 10                                                                                             |
-| `debian1215`  | Yes                     | Debian 12.x                                                                                                  |
+| `debian1215`  | **Check point release** | DIB tracks rolling `bookworm`; GCP lists Debian 12.0–12.10, so confirm the built point release               |
 | `debian1308`  | **Check point release** | DIB tracks rolling `trixie`; GCP lists Debian 13.0–13.2, so confirm the built point release before importing |
 | `fedora45`    | **Not listed**          | Fedora does not appear in the table at all                                                                   |
-| `rocky103`    | **Check point release** | Built as Rocky 10.3; GCP lists only 10.0–10.1, so confirm before importing                                   |
+| `rocky103`    | **Not listed**          | Built as Rocky 10.3; GCP lists only 10.0–10.1                                                                |
 | `ubuntu24045` | Yes                     | Known good, imports successfully                                                                             |
-| `ubuntu26041` | Yes                     | Supported by GCP and AWS — see below                                                                         |
+| `ubuntu26041` | Yes                     | GCP lists Ubuntu 26.04; AWS also specifies a kernel — see below                                              |
 
 <!-- markdownlint-enable MD013 -->
 
-Fedora is absent from the M2VM table entirely, in contrast to AWS, which lists
-Fedora 41–43. `fedora45` is therefore off-matrix on both clouds.
+Fedora is absent from the M2VM table entirely. AWS lists Fedora releases through
+43, so `fedora45` is off-matrix on both clouds.
 
 ## Ubuntu 26.04 import to GCP
 
 GCP and AWS both list Ubuntu 26.04 as supported. AWS additionally specifies
 kernel 7.0.0; see [aws-supported-images.md](aws-supported-images.md).
 
-GCP lists Debian 13.0–13.2. AWS now lists Debian 13.6 with kernel 6.12.0;
-check the built point release and kernel against each provider's matrix before
-importing. See [aws-supported-images.md](aws-supported-images.md).
+For both Debian builds, check the built point release against each provider's
+matrix before importing. AWS also specifies kernel versions; see
+[aws-supported-images.md](aws-supported-images.md).

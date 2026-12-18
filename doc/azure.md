@@ -4,11 +4,11 @@
 as an Azure **managed image**:
 
 1. `qemu-img` converts the QCOW2 to a fixed-format VHD in `build_dir`. That
-   is the only disk format Azure accepts. The file is written sparse, so its
-   apparent size is the full virtual disk (35 GiB plus a 512-byte footer) but
-   it only uses as much space as the QCOW2 holds. The conversion goes through a
-   temporary file, and the VHD is always deleted when the play ends, whether
-   it succeeded or not.
+   is the format Azure requires for this VHD import. The file is written sparse,
+   so its apparent size is the full virtual disk (35 GiB plus a 512-byte
+   footer) but it only uses as much space as the QCOW2 holds. The conversion
+   goes through a temporary file, and the VHD is always deleted when the play
+   ends, whether it succeeded or not.
 2. The staging storage account is created if it does not exist yet
    (Standard_LRS, StorageV2, HTTPS-only, TLS 1.2, no public blob access,
    Shared Key access enabled, tagged `managed_by: dib7`). The blob container is
@@ -36,6 +36,12 @@ as an Azure **managed image**:
    to the subscription ID, `region` set to the location, and
    `scope.resource_group`. Azure **supersedes**, as GCP does: the resource ID
    is derived from the name, so it stays the same while the content changes.
+
+Microsoft documents the [Linux VHD prerequisites](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/create-upload-generic)
+and notes that [managed images](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/imaging)
+require a generalized source and can create VMs only in the same region and
+subscription. Azure Compute Gallery is Microsoft's option for sharing images
+across regions and subscriptions; this playbook creates managed images.
 
 ```bash
 ~/.dib7/bin/ansible-playbook playbooks/import-qcow2-azure.yml \

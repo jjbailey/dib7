@@ -95,13 +95,18 @@ Used in `templates/ovf-file.j2` to generate the OVF descriptor for VMware.
 
 <!-- markdownlint-disable MD013 -->
 
-| Variable       | Value                | Description                                                                                                                                                                                 |
-| -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `vm_memory_mb` | `4096`               | VM memory allocation in MB.                                                                                                                                                                 |
-| `vm_cpus`      | `4`                  | Number of virtual CPUs.                                                                                                                                                                     |
-| `vm_os_type`   | e.g. `ubuntu64Guest` | VMware guest OS identifier used in the OVF `OperatingSystemSection`. Debian Trixie intentionally uses the Debian 12 guest ID because VMware does not yet expose a native Trixie identifier. |
+| Variable       | Value                | Description                                                                                                                       |
+| -------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `vm_memory_mb` | `4096`               | VM memory allocation in MB.                                                                                                       |
+| `vm_cpus`      | `4`                  | Number of virtual CPUs.                                                                                                           |
+| `vm_os_type`   | e.g. `ubuntu64Guest` | VMware guest OS identifier used in the OVF `OperatingSystemSection`. Debian Trixie uses the Debian 12 guest ID for compatibility. |
 
 <!-- markdownlint-enable MD013 -->
+
+Broadcom's [guest OS identifier list](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.vm.GuestOsDescriptor.GuestOsIdentifier.html)
+includes `debian13_64Guest` starting with vSphere API 9.0. The repository
+continues to use `debian12_64Guest`; check target vSphere compatibility before
+overriding it.
 
 `vm_memory_mb` and `vm_cpus` are shared and live in
 `group_vars/all/main.yml`; only `vm_os_type` is per-distro.
