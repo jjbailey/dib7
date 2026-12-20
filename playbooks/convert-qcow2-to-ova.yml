@@ -56,6 +56,8 @@
         - name: Verify source file exists
           ansible.builtin.stat:
             path: "{{ build_dir }}/{{ qcow2_file }}"
+            get_checksum: false
+            get_mime: false
           register: qcow2_stat
 
         - name: Fail if source file does not exist
@@ -107,6 +109,8 @@
         - name: Retrieve VMDK file size
           ansible.builtin.stat:
             path: "{{ build_dir }}/{{ vmdk_file }}"
+            get_checksum: false
+            get_mime: false
           register: vmdk_stat
           failed_when: not vmdk_stat.stat.exists
 

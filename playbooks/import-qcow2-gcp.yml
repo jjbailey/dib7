@@ -19,6 +19,10 @@
 
   tasks:
     - name: Import and process image
+      environment:
+        CLOUDSDK_CONFIG: "{{ gcloud_workspace.path | default('') }}"
+        # Let gcloud initialize the new directory's default configuration.
+        CLOUDSDK_ACTIVE_CONFIG_NAME: ""
       block:
         - name: Include common setup tasks
           ansible.builtin.include_tasks: common-setup.yml
@@ -59,6 +63,8 @@
         - name: Verify source file exists
           ansible.builtin.stat:
             path: "{{ build_dir }}/{{ qcow2_file }}"
+            get_checksum: false
+            get_mime: false
           register: qcow2_stat
 
         - name: Fail if source QCOW2 file is missing or empty
@@ -112,48 +118,8 @@
             - existing_image_check.rc == 0
             - not (gcp_replace_existing_image | bool)
 
-        - name: Delete existing image if it exists
-          ansible.builtin.command:
-            argv:
-              - gcloud
-              - compute
-              - images
-              - delete
-              - "{{ image_name }}"
-              - "--project={{ gcp_project }}"
-              - --quiet
-          changed_when: true
-          when:
-            - existing_image_check.rc == 0
-            - gcp_replace_existing_image | bool
-
-        - name: Wait for existing image deletion to complete
-          ansible.builtin.command:
-            argv:
-              - gcloud
-              - compute
-              - images
-              - describe
-              - "{{ image_name }}"
-              - "--project={{ gcp_project }}"
-              - "--format=value(selfLink)"
-          register: deleted_image_check
-          until: >-
-            deleted_image_check.rc != 0 and
-            (('not found' in (deleted_image_check.stderr | lower)) or
-             ('does not exist' in (deleted_image_check.stderr | lower)))
-          retries: "{{ gcp_delete_poll_retries | default(40) | int }}"
-          delay: "{{ gcp_delete_poll_delay | default(3) | int }}"
-          changed_when: false
-          failed_when: >-
-            deleted_image_check.rc != 0 and
-            ('not found' not in (deleted_image_check.stderr | lower)) and
-            ('does not exist' not in (deleted_image_check.stderr | lower))
-          when:
-            - existing_image_check.rc == 0
-            - gcp_replace_existing_image | bool
-
-        # Step 3: remove any stale import operation before starting a new one.
+        # Check and remove stale jobs before deleting an existing image. A
+        # missing or incompatible job-describe command leaves the image intact.
         - name: Check for stale import job
           ansible.builtin.command:
             argv:
@@ -213,6 +179,47 @@
             ('not found' not in (deleted_import_check.stderr | lower)) and
             ('does not exist' not in (deleted_import_check.stderr | lower))
           when: stale_import_check.rc == 0
+
+        - name: Delete existing image if it exists
+          ansible.builtin.command:
+            argv:
+              - gcloud
+              - compute
+              - images
+              - delete
+              - "{{ image_name }}"
+              - "--project={{ gcp_project }}"
+              - --quiet
+          changed_when: true
+          when:
+            - existing_image_check.rc == 0
+            - gcp_replace_existing_image | bool
+
+        - name: Wait for existing image deletion to complete
+          ansible.builtin.command:
+            argv:
+              - gcloud
+              - compute
+              - images
+              - describe
+              - "{{ image_name }}"
+              - "--project={{ gcp_project }}"
+              - "--format=value(selfLink)"
+          register: deleted_image_check
+          until: >-
+            deleted_image_check.rc != 0 and
+            (('not found' in (deleted_image_check.stderr | lower)) or
+             ('does not exist' in (deleted_image_check.stderr | lower)))
+          retries: "{{ gcp_delete_poll_retries | default(40) | int }}"
+          delay: "{{ gcp_delete_poll_delay | default(3) | int }}"
+          changed_when: false
+          failed_when: >-
+            deleted_image_check.rc != 0 and
+            ('not found' not in (deleted_image_check.stderr | lower)) and
+            ('does not exist' not in (deleted_image_check.stderr | lower))
+          when:
+            - existing_image_check.rc == 0
+            - gcp_replace_existing_image | bool
 
         - name: Initiate import process
           ansible.builtin.command:
@@ -355,11 +362,6 @@
         - name: Mark the import successful
           ansible.builtin.set_fact:
             stage_succeeded: true
-
-      environment:
-        CLOUDSDK_CONFIG: "{{ gcloud_workspace.path | default('') }}"
-        # Let gcloud initialize the new directory's default configuration.
-        CLOUDSDK_ACTIVE_CONFIG_NAME: ""
 
       rescue:
         - name: Record that the import failed

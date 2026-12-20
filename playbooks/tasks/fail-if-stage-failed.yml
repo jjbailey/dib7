@@ -59,7 +59,7 @@
   ansible.builtin.set_fact:
     stage_failures_absent: "{{ stage_failure_hosts | reject('in', ansible_play_hosts) | list }}"
 
-- name: Summarize {{ stage_name }} failures
+- name: Summarize failures for {{ stage_name }}
   ansible.builtin.debug:
     msg: |-
       {{ stage_name }} failed for {{ stage_failure_hosts | length }} of
@@ -78,7 +78,7 @@
       {{ stage_error | default('see log') | trim }}
   when: inventory_hostname in stage_failure_hosts
 
-- name: Fail for failed hosts that left the play before the {{ stage_name }} report
+- name: Fail for hosts that left the play before the report for {{ stage_name }}
   ansible.builtin.fail:
     msg: >-
       {{ stage_name }} failed for {{ stage_failures_absent | join(', ') }}

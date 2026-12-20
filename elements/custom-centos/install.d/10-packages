@@ -28,9 +28,19 @@ if ! dnf -y install $PACKAGES ; then
         dnf -y install "$pkg" || FAILED="$FAILED $pkg"
     done
     if [ -n "$FAILED" ] ; then
-        echo "10-packages: ERROR: could not install:$FAILED" >&2
-        exit 0
+        echo "10-packages: WARNING: could not install:$FAILED" >&2
     fi
+fi
+
+# These packages provide first boot, disk growth, remote access and guest tools.
+REQUIRED_PACKAGES="cloud-init cloud-utils-growpart lvm2 openssh-server open-vm-tools qemu-guest-agent"
+MISSING=""
+for pkg in $REQUIRED_PACKAGES ; do
+    rpm -q "$pkg" > /dev/null 2>&1 || MISSING="$MISSING $pkg"
+done
+if [ -n "$MISSING" ] ; then
+    echo "10-packages: ERROR: required packages not installed:$MISSING" >&2
+    exit 1
 fi
 
 exit 0

@@ -109,12 +109,29 @@
     aws_target_project_name: "{{ aws_target_project_name | string }}"
   no_log: true
 
-- name: Build the AWS credential environment for selected project
+# A vault can supply just an STS token alongside access keys already exported
+# by the operator. Pass that combination as module parameters as well; a lone
+# token must not turn an otherwise valid profile into partial credentials.
+- name: Select the AWS keys for module parameters
   ansible.builtin.set_fact:
-    aws_task_env: >-
-      {{ ({'AWS_PROFILE': aws_profile} if (aws_profile | default('')) | length > 0 else {})
-         | combine({'AWS_ACCESS_KEY_ID': aws_access_key_id, 'AWS_SECRET_ACCESS_KEY': aws_secret_access_key}
-                   if (aws_access_key_id | default('')) | length > 0 and (aws_secret_access_key | default('')) | length > 0 else {})
-         | combine({'AWS_SESSION_TOKEN': aws_session_token} if (aws_session_token | default('')) | length > 0 else {}) }}
+    aws_module_access_key: >-
+      {{ aws_access_key_id if (aws_access_key_id | length > 0 and aws_secret_access_key | length > 0)
+         else (lookup('ansible.builtin.env', 'AWS_ACCESS_KEY_ID')
+               if (aws_session_token | length > 0 and lookup('ansible.builtin.env', 'AWS_SECRET_ACCESS_KEY') | length > 0)
+               else '') }}
+    aws_module_secret_key: >-
+      {{ aws_secret_access_key if (aws_access_key_id | length > 0 and aws_secret_access_key | length > 0)
+         else (lookup('ansible.builtin.env', 'AWS_SECRET_ACCESS_KEY')
+               if (aws_session_token | length > 0 and lookup('ansible.builtin.env', 'AWS_ACCESS_KEY_ID') | length > 0)
+               else '') }}
+  no_log: true
+
+- name: Build the AWS authentication settings for the selected project
+  ansible.builtin.set_fact:
+    aws_task_env: "{{ {'AWS_PROFILE': aws_profile} if (aws_profile | default('')) | length > 0 else {} }}"
+    aws_module_defaults: >-
+      {{ ({'access_key': aws_module_access_key, 'secret_key': aws_module_secret_key}
+          | combine({'session_token': aws_session_token} if (aws_session_token | length > 0) else {}))
+         if (aws_module_access_key | length > 0 and aws_module_secret_key | length > 0) else {} }}
   no_log: true
 

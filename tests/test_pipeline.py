@@ -6,6 +6,7 @@
 
 import copy
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 import yaml
@@ -160,6 +162,102 @@ esac
                     keys[0]: 'selected-profile', keys[1]: '123456789012',
                 }
                 self.assert_success(self.run_tasks(tasks, variables))
+
+    def test_aws_vault_keys_reach_modules_without_entering_task_environment(self):
+        requests = []
+
+        class S3Handler(BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(200)
+                self.end_headers()
+
+            def do_GET(self):
+                requests.append(dict(self.headers))
+                body = (b'<?xml version="1.0"?><ListBucketResult '
+                        b'xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                        b'<Name>test-bucket</Name><IsTruncated>false</IsTruncated>'
+                        b'</ListBucketResult>')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/xml')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), S3Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        selection = [task for task in tasks_file('tasks/select-aws-project.yml')
+                     if 'ansible.builtin.include_vars' not in task]
+        block = next(task for task in tasks_file('import-ova-aws.yml')[0]['tasks']
+                     if task.get('name') == 'Import OVA to AMI')
+        probe = {'environment': block['environment'], 'module_defaults': block['module_defaults'],
+                 'block': [
+                     {'ansible.builtin.assert': {'that': [
+                         "'AWS_ACCESS_KEY_ID' not in aws_task_env",
+                         "'AWS_SECRET_ACCESS_KEY' not in aws_task_env",
+                         "'AWS_SESSION_TOKEN' not in aws_task_env",
+                     ]}},
+                     {'amazon.aws.s3_object': {
+                         'bucket': 'test-bucket', 'mode': 'list', 'region': 'us-west-2',
+                         'endpoint_url': f'http://127.0.0.1:{server.server_port}',
+                     }},
+                 ]}
+        credentials = self.directory / 'credentials'
+        credentials.write_text('[selected-profile]\naws_access_key_id = PROFILEKEY\n'
+                               'aws_secret_access_key = profile-secret\n')
+        base = {'aws_region': 'us-west-2', 's3_bucket': 'test-bucket',
+                'vmimport_role_name': 'vmimport'}
+        cases = [
+            ({'aws_access_key_id': 'TESTACCESSKEY', 'aws_secret_access_key': 'test-secret',
+              'aws_session_token': 'test-token'}, {}, 'TESTACCESSKEY', 'test-token'),
+            ({'aws_session_token': 'test-token'},
+             {'AWS_ACCESS_KEY_ID': 'ENVACCESSKEY', 'AWS_SECRET_ACCESS_KEY': 'env-secret'},
+             'ENVACCESSKEY', 'test-token'),
+            ({'aws_profile': 'selected-profile', 'aws_session_token': 'unused-token'},
+             {'AWS_SHARED_CREDENTIALS_FILE': str(credentials)}, 'PROFILEKEY', None),
+        ]
+        for variables, extra_env, key, token in cases:
+            with self.subTest(key=key):
+                env = {name: value for name, value in os.environ.items() if not name.startswith('AWS_')}
+                env.update({'AWS_EC2_METADATA_DISABLED': 'true', 'AWS_MAX_ATTEMPTS': '1', **extra_env})
+                requests.clear()
+                self.assert_success(self.run_tasks(selection + [probe], {**base, **variables}, env=env))
+                self.assertTrue(requests)
+                self.assertIn(f'Credential={key}/', requests[0]['Authorization'])
+                self.assertEqual(requests[0].get('X-Amz-Security-Token'), token)
+
+    def test_gcp_unsupported_import_command_does_not_delete_existing_image(self):
+        calls = self.directory / 'gcloud-calls'
+        shim = self.directory / 'gcloud'
+        shim.write_text('''#!/bin/bash
+printf '%s\\n' "$*" >> "$TEST_GCLOUD_CALLS"
+case "$*" in
+    "compute images describe "*) exit 0 ;;
+    "compute migration image-imports describe "*) echo 'unknown command' >&2; exit 2 ;;
+    *) exit 0 ;;
+esac
+''')
+        shim.chmod(0o755)
+        workflow = copy.deepcopy(tasks_file('import-qcow2-gcp.yml')[0]['tasks'][0])
+        names = {'Check if Compute Image already exists', 'Check for stale import job',
+                 'Delete existing image if it exists'}
+        workflow['block'] = [task for task in workflow['block'] if task['name'] in names]
+        workflow.pop('always')
+        env = {**os.environ, 'PATH': f'{self.directory}:{os.environ["PATH"]}',
+               'TEST_GCLOUD_CALLS': str(calls)}
+        variables = {'image_name': 'test', 'gcp_project': 'test', 'gcs_bucket': 'test',
+                     'qcow2_file': 'test.qcow2', 'gcp_import_location': 'us-central1',
+                     'gcp_replace_existing_image': True}
+        result = self.run_tasks([workflow], variables, env=env)
+        self.assert_success(result)  # The import's rescue records the failure.
+        self.assertIn('Check for stale import job', result.stdout)
+        self.assertNotIn('compute images delete', calls.read_text())
 
     def azure_selection_tasks(self, *assertions):
         # Supply synthetic vault data directly; never open a real vault.
@@ -323,6 +421,70 @@ else:
         self.assertEqual(vmdk.read_text(), 'complete disk contents')
         self.assertEqual((self.directory / 'test-base.converted').read_text(), '1790000000\n')
         self.assertFalse((self.directory / '.test-base.vmdk.partial').exists())
+
+class PackageHookRegressionTests(unittest.TestCase):
+    def test_required_packages_fail_build_and_optional_failures_do_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            install = '''#!/bin/bash
+case " $* " in
+    *" install "*)
+        if [[ -n ${TEST_OPTIONAL_FAILURE:-} && " $* " == *" $TEST_OPTIONAL_FAILURE "* ]]; then
+            exit 1
+        fi ;;
+esac
+exit 0
+'''
+            query = '''#!/bin/bash
+pkg=${@: -1}
+if [[ $pkg == ${TEST_MISSING_PACKAGE:-} ]]; then
+    exit 1
+fi
+[[ ${0##*/} != dpkg-query ]] || printf installed
+'''
+            for command, script in [('apt-get', install), ('dnf', install),
+                                    ('dpkg-query', query), ('rpm', query)]:
+                path = directory / command
+                path.write_text(script)
+                path.chmod(0o755)
+            for distro in ('centos', 'debian', 'fedora', 'rocky', 'ubuntu'):
+                hook = ROOT / 'elements' / f'custom-{distro}' / 'install.d/10-packages'
+                optional = 'apt-utils' if distro in ('debian', 'ubuntu') else 'dnf-utils'
+                for missing, optional_failure, expected in [('', '', 0),
+                                                             ('', optional, 0),
+                                                             ('cloud-init', '', 1)]:
+                    with self.subTest(distro=distro, missing=missing, optional=optional_failure):
+                        env = {**os.environ, 'PATH': f'{directory}:/usr/bin:/bin',
+                               'DPKG_OPTS': '', 'TEST_MISSING_PACKAGE': missing,
+                               'TEST_OPTIONAL_FAILURE': optional_failure}
+                        result = subprocess.run(['bash', str(hook)], env=env, text=True,
+                                                capture_output=True, timeout=30)
+                        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                        if missing:
+                            self.assertIn('required packages not installed: cloud-init', result.stderr)
+                        if optional_failure:
+                            self.assertIn('WARNING: could not install:', result.stderr)
+
+    def test_extra_packages_require_chrony(self):
+        hooks = [ROOT / 'elements' / f'custom-{distro}' / 'post-install.d/10-packages'
+                 for distro in ('debian', 'ubuntu')]
+        # The public checkout intentionally excludes these site-specific hooks.
+        if not any(hook.exists() for hook in hooks):
+            self.skipTest('site-specific package hooks are not included in this checkout')
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for command, script in [('apt-get', 'exit 0'), ('dpkg-query', 'exit 1')]:
+                path = directory / command
+                path.write_text(f'#!/bin/bash\n{script}\n')
+                path.chmod(0o755)
+            for hook in hooks:
+                self.assertTrue(hook.is_file(), f'missing package hook: {hook}')
+                env = {**os.environ, 'PATH': f'{directory}:/usr/bin:/bin',
+                       'DIB_RELEASE': 'bookworm'}
+                result = subprocess.run(['bash', str(hook)], env=env, text=True,
+                                        capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('required package not installed: chrony', result.stderr)
 
 class CleanupRegressionTests(unittest.TestCase):
     def test_volume_group_and_detach_require_owned_backing_files(self):

@@ -615,6 +615,10 @@ DIB7 includes custom diskimage-builder elements for supported operating systems:
 - `elements/custom-rocky/` - Rocky Linux customizations
 - `elements/custom-ubuntu/` - Ubuntu customizations
 
+Builds fail if cloud-init, disk-growth tools, LVM, OpenSSH, or the VMware and
+QEMU guest agents are missing. Individual distro hooks may require additional
+packages; failures to install optional packages are logged.
+
 DIB7 also carries one base OS element of its own, because diskimage-builder
 does not ship a cloud-image element for it:
 
@@ -674,6 +678,7 @@ distro such as Ubuntu `26.04`, see
 Run the local validation suite before committing changes:
 
 ```bash
+~/.dib7/bin/python3 -m pip install -r requirements-dev.txt
 ./tests/validate.sh
 ```
 
@@ -688,7 +693,7 @@ verifies the pinned Ansible collections and the Fedora and CentOS Stream 10 DIB
 compatibility, validates the vault schemas when the password file is available,
 validates the catalog schema, parses non-secret YAML and PowerShell, runs
 `bash -n` against the shell helpers, compiles the Python
-utilities with `py_compile`, and runs the catalog tests in
+utilities with `py_compile`, runs `ansible-lint`, and runs the catalog tests in
 `tests/test_catalog.py` plus the Ansible and PowerShell regressions in
 `tests/test_pipeline.py`. These regressions use temporary files and mocked
 cloud tools. Live cloud imports require provider credentials and are not
