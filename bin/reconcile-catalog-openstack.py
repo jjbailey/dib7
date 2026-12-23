@@ -119,10 +119,14 @@ def main():
         print("no OpenStack catalog entries found")
         return 0
 
+    selected_project = str(args.project_id) if args.project_id else (
+        next(iter(projects)) if len(projects) == 1 else None)
     region_names = {
         str(image.get("region"))
         for image in catalog["images"]
         if image.get("provider") == "openstack"
+        and selected_project is not None
+        and str(image.get("project")) == selected_project
         and image.get("region")
     }
     if args.region_name:

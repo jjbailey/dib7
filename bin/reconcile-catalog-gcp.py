@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import google.auth
 import google.auth.exceptions
@@ -27,6 +28,28 @@ from reconcile_catalog_common import (
 )
 
 SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
+
+def validate_artifact_id(artifact_id, project):
+    """Require the canonical Compute Engine self-link for this project."""
+    if not isinstance(artifact_id, str):
+        raise ValueError("GCP catalog artifact_id must be a URL string")
+    parsed = urlsplit(artifact_id)
+    parts = parsed.path.split("/")
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != "www.googleapis.com"
+        or parsed.query
+        or parsed.fragment
+        or len(parts) != 8
+        or parts[1:4] != ["compute", "v1", "projects"]
+        or parts[4] != str(project)
+        or parts[5:7] != ["global", "images"]
+        or not parts[7]
+    ):
+        raise ValueError(
+            f"GCP catalog artifact_id must be a canonical image self-link "
+            f"for project {project}: {artifact_id!r}")
+    return artifact_id
 
 def gcp_credentials(project, vault_file, credentials_file=None):
     """--credentials-file, then GOOGLE_APPLICATION_CREDENTIALS, then the vault,
@@ -111,7 +134,8 @@ def main():
                 f"resolved GCP credentials belong to project {credential_project}, not --project {project}")
         session = AuthorizedSession(credentials)
     for image in published:
-        response = session.get(image["artifact_id"])
+        artifact_id = validate_artifact_id(image.get("artifact_id"), project)
+        response = session.get(artifact_id)
         if response.status_code == 404:
             stale.append((image, "image not found"))
         else:

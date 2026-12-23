@@ -143,8 +143,6 @@ def main():
 
     libraries = {image.get("scope", {}).get("content_library") for image in vsphere_images()
                  if image.get("scope", {}).get("content_library")}
-    vcenters = {image.get("scope", {}).get("vcenter") for image in vsphere_images()
-                if image.get("scope", {}).get("vcenter")}
     if not libraries:
         print("no vSphere catalog entries found")
         return 0
@@ -162,6 +160,11 @@ def main():
         image for image in vsphere_images()
         if (image.get("scope") or {}).get("content_library") == library
     ]
+    vcenters = {
+        (image.get("scope") or {}).get("vcenter")
+        for image in library_rows
+        if (image.get("scope") or {}).get("vcenter")
+    }
     unscoped = [image for image in library_rows if not (image.get("scope") or {}).get("vcenter")]
     if args.vcenter:
         vcenter = args.vcenter

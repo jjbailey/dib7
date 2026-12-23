@@ -61,7 +61,8 @@ def aws_credentials(project, vault_file, profile=None):
         legacy_account = str((legacy or {}).get("aws_account_id")
                              or (legacy or {}).get("account_id") or "").strip()
         if legacy and not os.environ.get("AWS_TARGET_PROJECT", "").strip() and (
-                not project or not legacy_account or legacy_account == project):
+                not project or not legacy_account or legacy_account == project
+                or str(project) == "legacy"):
             selected = ("legacy", legacy)
         else:
             selected = select_vault_project(
