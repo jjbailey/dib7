@@ -200,42 +200,37 @@ hand-off.
 `ARTIFACT_ROOT` (default `/work/dib7`) is the root of the data DIB7 keeps on
 the control host. Each kind of data has its own subdirectory:
 
-| Subdirectory | Holds                       | Own variable       | Used before        |
-| ------------ | --------------------------- | ------------------ | ------------------ |
-| `builds`     | QCOW2, OVA, logs, stamps    | `DIB7_BUILD_DIR`   | `/work/dib-builds` |
-| `vaults`     | encrypted credential vaults | `DIB7_VAULT_DIR`   | repo `vaults/`     |
-| `catalogs`   | the published image catalog | `DIB7_CATALOG_DIR` | repo `catalogs/`   |
+| Subdirectory | Holds                       | Override variable  | Default location          |
+| ------------ | --------------------------- | ------------------ | ------------------------- |
+| `builds`     | QCOW2, OVA, logs, stamps    | `DIB7_BUILD_DIR`   | `$ARTIFACT_ROOT/builds`   |
+| `vaults`     | encrypted credential vaults | `DIB7_VAULT_DIR`   | `$ARTIFACT_ROOT/vaults`   |
+| `catalogs`   | the published image catalog | `DIB7_CATALOG_DIR` | `$ARTIFACT_ROOT/catalogs` |
 
-The playbooks, the `bin/` Python tools, and the `*-vault.sh` helpers resolve
-each directory the same way:
-
-1. The directory's own variable, when it is set.
-2. The `ARTIFACT_ROOT` location, when it exists.
-3. The location used before `ARTIFACT_ROOT`, when it exists.
-4. Otherwise the `ARTIFACT_ROOT` location, so a fresh install starts there.
-
-The builds and preferred vaults checks look for the directory. Legacy
-`vaults/` must contain a `.yml` file. The catalog check looks for
+Build outputs use `DIB7_BUILD_DIR` when set and otherwise always go under
+`$ARTIFACT_ROOT/builds`. The vault and catalog resolvers use their own
+environment overrides, then prefer `$ARTIFACT_ROOT` when the vault directory
+or catalog file exists. If not, they keep using existing repository data: the
+vault directory must contain a `.yml` file, and the catalog check looks for
 `image-catalog.json` itself.
 
-An existing checkout keeps working where it is until you move each directory.
-Moving one is the whole migration, and you can move them one at a time:
+To move repository vaults and catalog data under `ARTIFACT_ROOT`, copy them
+once and then use the new copies:
 
 ```bash
 export ARTIFACT_ROOT=/work/dib7        # absolute; omit to use the default
 install -d -m 0700 "$ARTIFACT_ROOT/vaults" "$ARTIFACT_ROOT/catalogs"
 cp -p vaults/*.yml "$ARTIFACT_ROOT/vaults/"
 cp -p catalogs/image-catalog.json "$ARTIFACT_ROOT/catalogs/"
-mv /work/dib-builds "$ARTIFACT_ROOT/builds"
 ```
 
-Once the new directory exists, the old copy is ignored. Remove it, or keep it
-as a backup, but do not keep editing it. The schema,
-`schema/image-catalog.schema.json`, stays in the repo.
+Once the new vault or catalog exists, its repository copy is no longer used.
+Remove that copy or keep it as a backup, but do not keep editing it. The schema,
+`schema/image-catalog.schema.json`, stays in the repo. To use an existing build
+directory elsewhere, set `DIB7_BUILD_DIR` explicitly.
 
-To move all three directories for one playbook run only, pass
-`-e artifact_root=/path`. The `bin/` tools do not see that setting, so to
-move the directories for everything, export `ARTIFACT_ROOT` instead.
+To point a single playbook run at a different artifact root, pass
+`-e artifact_root=/path`. The `bin/` tools do not see that setting; export
+`ARTIFACT_ROOT` for a setting shared with those tools.
 
 ### Basic Usage
 

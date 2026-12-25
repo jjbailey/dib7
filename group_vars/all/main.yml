@@ -11,20 +11,16 @@ venv_bin: "{{ ansible_env.HOME }}/.dib7/bin"
 path: "{{ venv_bin }}:{{ ansible_env.PATH }}"
 
 # Control-host data lives under artifact_root, which comes from
-# -e artifact_root=, else $ARTIFACT_ROOT, else /work/dib7. A directory's own
-# environment variable wins (DIB7_BUILD_DIR, DIB7_VAULT_DIR,
-# DIB7_CATALOG_DIR). Otherwise the artifact_root location is used when it
-# exists, then the pre-artifact_root location when that exists, and the
-# artifact_root location again when neither does, so a fresh install starts
-# there. The legacy vault directory must contain a .yml file, and the catalog
-# check is on the file itself.
-# bin/reconcile_catalog_common.py and bin/edit-vault.sh resolve the same paths
-# the same way. Use an absolute ARTIFACT_ROOT.
+# -e artifact_root=, else $ARTIFACT_ROOT, else /work/dib7. Build outputs use
+# $DIB7_BUILD_DIR when set, else artifact_root/builds. Vault and catalog paths
+# have their own overrides and can fall back to existing repository data. The
+# legacy vault directory must contain a .yml file, and the catalog check is on
+# the file itself. bin/reconcile_catalog_common.py and bin/edit-vault.sh resolve
+# the vault and catalog paths the same way. Use an absolute ARTIFACT_ROOT.
 artifact_root: "{{ lookup('ansible.builtin.env', 'ARTIFACT_ROOT') | default('/work/dib7', true) }}"
 build_dir: >-
   {{ lookup('ansible.builtin.env', 'DIB7_BUILD_DIR')
-     or ([artifact_root ~ '/builds', '/work/dib-builds'] | select('directory') | first
-         | default(artifact_root ~ '/builds', true)) }}
+     or (artifact_root ~ '/builds') }}
 dib_vg_name: "vg1"
 
 # Distro-independent DIB inputs. Every group builds with the same block device
