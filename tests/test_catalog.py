@@ -341,6 +341,14 @@ class AzureCredentialTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "could not decrypt"):
             self.credential()
 
+    def test_hung_decryption_is_reported(self):
+        binary = self.root / "ansible-vault"
+        binary.write_text("#!/bin/sh\nexec sleep 30\n")
+        binary.chmod(0o755)
+        with patch.object(sys.modules["reconcile_catalog_common"], "VAULT_TIMEOUT_SECONDS", 0.2):
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                self.credential()
+
 class VaultCredentialOrderTests(unittest.TestCase):
     """Flag, then exported variables, then the vault, then cached logins."""
 

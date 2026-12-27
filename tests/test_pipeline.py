@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,12 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV_BIN = Path(os.environ.get('DIB7_VENV_BIN', Path.home() / '.dib7/bin'))
+
+def unwrap_pwsh_error(text):
+    """Undo PowerShell's error layout: ANSI color, '|' gutters, line wrapping."""
+    text = re.sub(r'\x1b\[[0-9;]*m', '', text)
+    text = re.sub(r'^\s*\|', ' ', text, flags=re.MULTILINE)
+    return ' '.join(text.split())
 
 def tasks_file(name):
     return yaml.safe_load((ROOT / 'playbooks' / name).read_text())
@@ -619,8 +626,13 @@ class VsphereRegressionTests(unittest.TestCase):
         digest = hashlib.sha1(self.ova.read_bytes()).hexdigest()
         result = self.run_helper('import-ova-vsphere.ps1', options=['-ExpectedOvaSha1', digest, '-DropNotes'])
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('did not keep SHA1', result.stdout + result.stderr)
+        self.assertIn('did not keep SHA1', unwrap_pwsh_error(result.stdout + result.stderr))
         self.assertFalse(self.marker.exists())
+
+    def test_wrapped_pwsh_errors_are_matched(self):
+        wrapped = ('\x1b[31;1m     | \x1b[31;1mOVA import: vCenter did not\x1b[0m\n'
+                   '\x1b[31;1m\x1b[36;1m     | \x1b[31;1mkeep SHA1\x1b[0m\n')
+        self.assertIn('did not keep SHA1', unwrap_pwsh_error(wrapped))
 
     def test_sha1_matches_anywhere_in_a_normalized_description(self):
         digest = hashlib.sha1(self.ova.read_bytes()).hexdigest()

@@ -31,6 +31,7 @@ from pathlib import Path
 DEFAULT_ARTIFACT_ROOT = "/work/dib7"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_FILE = "image-catalog.json"
+VAULT_TIMEOUT_SECONDS = 300
 
 def artifact_root():
     return Path(os.environ.get("ARTIFACT_ROOT") or DEFAULT_ARTIFACT_ROOT)
@@ -212,7 +213,12 @@ def read_vault(vault_file):
             check=True,
             capture_output=True,
             text=True,
+            timeout=VAULT_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(
+            f"ansible-vault timed out after {VAULT_TIMEOUT_SECONDS} seconds decrypting {vault_file}"
+        ) from error
     except subprocess.CalledProcessError as error:
         raise ValueError(
             f"ansible-vault could not decrypt {vault_file} (exit status {error.returncode})"
