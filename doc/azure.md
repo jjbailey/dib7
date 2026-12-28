@@ -145,7 +145,7 @@ install collections in a different directory, use the installed collection's
 `requirements.txt` at that location.
 
 The Azure collection requires Python 3.10 or newer and ansible-core 2.16 or
-newer; DIB7's shared environment uses Python 3.11+ and ansible-core 2.18.18.
+newer; DIB7's shared environment uses Python 3.11-3.13 and ansible-core 2.18.18.
 See the [Azure collection installation instructions](https://github.com/ansible-collections/azure#installation)
 and [Ansible Galaxy collection page](https://galaxy.ansible.com/ui/repo/published/azure/azcollection/).
 

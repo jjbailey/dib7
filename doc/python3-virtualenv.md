@@ -13,19 +13,26 @@ All five inventory groups point at this one environment through `venv_bin` in
 
 ## 1. Install Required System Packages
 
-The pinned `ansible-core` (2.18.18) requires Python 3.11 or newer on the
+The pinned `ansible-core` (2.18.18) supports Python 3.11 through 3.13 on the
 control node, so check the interpreter version before creating the venv.
+Ubuntu 26.04's default Python 3.14 is outside that range; use an installed
+Python 3.13 interpreter there and substitute `python3.13` in the venv creation
+command below.
 
 ```bash
 sudo apt update
 sudo apt install -y python3 python3-venv python3-pip git
-python3 --version   # must report 3.11 or newer
+python3 --version   # must report 3.11, 3.12, or 3.13
 ```
+
+If using a Python interpreter other than Ubuntu's default, install that
+interpreter's matching `venv` support package before creating the environment.
 
 ## 2. Create the Virtual Environment
 
 ```bash
 python3 -m venv ~/.dib7
+~/.dib7/bin/python3 -m ensurepip --upgrade
 ```
 
 ## 3. Upgrade pip and Core Build Tools
@@ -99,6 +106,22 @@ upstream fix.
 ```bash
 ~/.dib7/bin/ansible --version              # expect ansible-core 2.18.18
 ~/.dib7/bin/disk-image-create --version    # expect 3.44.0
+```
+
+If `disk-image-create` raises `ModuleNotFoundError` even though
+`~/.dib7/bin/python3 -m pip show diskimage-builder` finds the package, check
+that its launcher uses the venv interpreter:
+
+```bash
+head -n 1 ~/.dib7/bin/disk-image-create
+```
+
+The shebang should point to `~/.dib7/bin/python3`. If it points to a system
+interpreter, regenerate the launcher from the venv's Python:
+
+```bash
+~/.dib7/bin/python3 -m pip install --force-reinstall --no-deps \
+    diskimage-builder==3.44.0
 ```
 
 Confirm the venv resolves its own packages:

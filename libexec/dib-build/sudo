@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# diskimage-builder 3.44 uses `sudo -E` to pass build variables into its
+# target chroot. Ubuntu's sudo-rs ignores bare -E, so translate that one form
+# to the supported explicit variable list. Other sudo calls pass through.
+
+if [[ ${1-} == -E ]] ; then
+    shift
+
+    preserve_env=
+    while IFS= read -r name ; do
+        [[ $name =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ && $name != SUDO_* ]] || continue
+        preserve_env+="${preserve_env:+,}${name}"
+    done < <(compgen -e)
+
+    if [[ -n $preserve_env ]] ; then
+        exec /usr/bin/sudo "--preserve-env=${preserve_env}" "$@"
+    fi
+fi
+
+exec /usr/bin/sudo "$@"

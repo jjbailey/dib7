@@ -116,25 +116,36 @@ hand-off.
 
 1. **Python Environment**
 
-   ansible-core 2.18 requires Python 3.11 or newer on the control node.
+   The pinned ansible-core 2.18 supports Python 3.11 through 3.13 on the
+   control node. Ubuntu 26.04's default Python 3.14 is outside that range; use
+   an installed Python 3.13 interpreter there and substitute `python3.13` for
+   `python3` in the venv creation command below.
 
    ```bash
    sudo apt update
    sudo apt install -y python3 python3-venv python3-pip git
-   python3 --version   # must report 3.11 or newer
+   python3 --version   # must report 3.11, 3.12, or 3.13
    python3 -m venv ~/.dib7
+   ~/.dib7/bin/python3 -m ensurepip --upgrade
    ```
 
    `~/.dib7` is the single virtualenv for the whole project — every distro
    builds from it. See
    [doc/python3-virtualenv.md](doc/python3-virtualenv.md).
 
-2. **Python and Ansible Galaxy Dependencies**
+2. **diskimage-builder, Python, and Ansible Galaxy Dependencies**
 
    ```bash
    ~/.dib7/bin/python3 -m pip install -r requirements.txt
    ~/.dib7/bin/ansible-galaxy collection install -r requirements.yml
    ```
+
+   The `ensurepip` command bootstraps pip in the venv. The `pip install`
+   command installs `diskimage-builder` itself, including `disk-image-create`,
+   into `~/.dib7`. Its version is pinned in `requirements.txt`; no separate
+   DIB install command is needed. If an existing venv reports
+   `No module named pip`, install the venv support package matching the Python
+   used to create it, then run the `ensurepip` command above.
 
    Install via `~/.dib7/bin/python3 -m pip` rather than `~/.dib7/bin/pip` — the
    interpreter path is what activates the venv and sets the shebangs on the
@@ -173,27 +184,32 @@ hand-off.
    `diskimage-builder` unless the installed element has gained the upstream
    fix.
 
-   `requirements.txt` includes `diskimage-builder`, `ansible-core`, `PyYAML`,
-   and the controller-side Python SDKs required by the AWS, GCP, and
-   OpenStack playbooks. The Azure collection's SDKs are installed from that
-   collection's own `requirements.txt`; see [doc/azure.md](doc/azure.md). The
-   project is validated with ansible-core 2.18.18.
-   Keep the collection versions in `requirements.yml` aligned with that core
-   version — `amazon.aws` 11.x in particular requires ansible-core 2.17 or
-   newer.
+   `requirements.txt` also pins `ansible-core`, `PyYAML`, and the
+   controller-side Python SDKs required by the AWS, GCP, and OpenStack
+   playbooks. The Azure collection's SDKs are installed from that collection's
+   own `requirements.txt`; see [doc/azure.md](doc/azure.md). The project is
+   validated with ansible-core 2.18.18. Keep the collection versions in
+   `requirements.yml` aligned with that core version — `amazon.aws` 11.x in
+   particular requires ansible-core 2.17 or newer.
 
 3. **System Dependencies**
 
    ```bash
    sudo apt install -y qemu-utils kpartx debootstrap parted dosfstools \
-       gdisk squashfs-tools libguestfs-tools lvm2
+       gdisk squashfs-tools libguestfs-tools lvm2 curl unzip
    ```
 
-   `ovftool` (tested with 5.1.0), PowerShell with PowerCLI, and the Google
-   Cloud CLI (`gcloud`) are installed separately for existing workflows. The
-   Azure import needs only `qemu-img` (from `qemu-utils`); the Azure CLI
-   (`az`) is optional and is useful for inspecting results. See
-   [doc/azure.md](doc/azure.md).
+   Ubuntu 25.10 and later use sudo-rs by default, which ignores DIB's bare
+   `sudo -E`. The build playbook adds a project-local wrapper for DIB that
+   passes exported variables with `--preserve-env`; no system sudo changes
+   are needed.
+
+   `ovftool` is installed separately; see
+   [doc/ovftool.md](doc/ovftool.md) for the tested 5.1.0 Linux installation.
+   PowerShell with PowerCLI and the Google Cloud CLI (`gcloud`) are installed
+   separately for existing workflows. The Azure import needs only `qemu-img`
+   (from `qemu-utils`); the Azure CLI (`az`) is optional and is useful for
+   inspecting results. See [doc/azure.md](doc/azure.md).
 
 ### Artifact Root
 
@@ -382,6 +398,7 @@ dib7/
 - `doc/playbooks-overview.md` - what each playbook does and when to run it
 - `doc/python3-virtualenv.md` - setting up the diskimage-builder Python
   virtual environment
+- `doc/ovftool.md` - downloading and installing the tested VMware OVF Tool
 - `doc/vaults.md` - vault file layout required by each playbook
 - [DIB7 contact sheet](doc/dib7-contact-sheet.png) - visual overview of the
   project and image pipeline
@@ -394,7 +411,7 @@ dib7/
 - `build-qcow2.yml`: Build base QCOW2 image.
   Dependencies: diskimage-builder.
 - `convert-qcow2-to-ova.yml`: Convert QCOW2 to OVA.
-  Dependencies: qemu-img and ovftool (tested with 5.1.0).
+  Dependencies: qemu-img and [ovftool](doc/ovftool.md) (tested with 5.1.0).
 - `import-ova-aws.yml`: Upload OVA to S3, import to AWS AMI.
   Dependencies: `amazon.aws` collection, S3, VM Import.
   For direct playbook calls, pass `-e aws_target_project=<target>`;
@@ -578,17 +595,21 @@ vsphere_template_name: "inventory-item-base.tmpl"
 
 ## Default Image Users
 
-Each custom element creates one bootstrap account for console or password-based
-SSH access: the distro's own name (`ubuntu`, `debian`, `fedora`, `rocky`), except
-CentOS Stream, which uses `cloud-user`. The temporary password is the account
-name in every case, `root`/`root` also works, and each account has passwordless
-sudo.
+Each custom element creates one bootstrap account for console access: the
+distro's own name (`ubuntu`, `debian`, `fedora`, `rocky`), except CentOS Stream,
+which uses `cloud-user`. The temporary password is the account name in every
+case, `root`/`root` also works, and each account has passwordless sudo.
+
+Images whose element has the `finalise.d/10-sshd` hook accept SSH keys only, so
+deployments must supply a public key. To allow the passwords over SSH too,
+including for root, build with `-e image_ssh_password_auth=true`. Do that only
+for images that stay on a private network. Images built before this option
+existed accept the passwords until they are rebuilt.
 
 These passwords are predictable on purpose as a bootstrap path for test images.
-They must be changed immediately after deployment, and password authentication
-must be disabled before an image is used outside a controlled test environment.
-The image build does not know whether its eventual target is test or production,
-so the deployment or configuration step owns that rotation.
+They must be changed immediately after deployment. The image build does not know
+whether its eventual target is test or production, so the deployment or
+configuration step owns that rotation.
 
 The password hashes use SHA-512; this improves storage resistance but does not
 make the bootstrap passwords secret or suitable for long-term use.

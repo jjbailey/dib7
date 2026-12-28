@@ -493,6 +493,85 @@ fi
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn('required package not installed: chrony', result.stderr)
 
+class SshPasswordAuthTests(unittest.TestCase):
+    """The bootstrap passwords are public, so images must refuse them over SSH."""
+
+    DISTROS = ('centos', 'debian', 'fedora', 'rocky', 'ubuntu')
+    HOOKS = ('post-install.d/80-cloud-config', 'finalise.d/10-sshd')
+
+    def run_hooks(self, distro, root, value):
+        """Run the real hooks with /etc redirected into a scratch directory."""
+        env = {key: item for key, item in os.environ.items() if key != 'DIB7_SSH_PASSWORD_AUTH'}
+        if value is not None:
+            env['DIB7_SSH_PASSWORD_AUTH'] = value
+        for name in self.HOOKS:
+            script = (ROOT / 'elements' / f'custom-{distro}' / name).read_text()
+            # Only the Ubuntu hook goes on to enable units; that needs a chroot.
+            script = script.split('# Sat Jun ')[0].replace('/etc/', f'{root}/etc/')
+            result = subprocess.run(['bash', '-c', script], env=env, text=True,
+                                    capture_output=True, timeout=30)
+            if result.returncode:
+                break
+        return result
+
+    def scratch(self, tmp, include=True):
+        root = Path(tmp)
+        (root / 'etc/ssh/sshd_config.d').mkdir(parents=True)
+        lines = [f'Include {root}/etc/ssh/sshd_config.d/*.conf'] if include else []
+        lines += ['#PermitRootLogin prohibit-password', 'UsePAM yes']
+        (root / 'etc/ssh/sshd_config').write_text('\n'.join(lines) + '\n')
+        return root
+
+    def effective(self, root):
+        sshd = shutil.which('sshd', path=f"{os.environ['PATH']}:/usr/sbin")
+        if not sshd or not shutil.which('ssh-keygen'):
+            self.skipTest('requires sshd and ssh-keygen')
+        key = root / 'hostkey'
+        if not key.exists():
+            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)], check=True)
+        result = subprocess.run([sshd, '-T', '-f', str(root / 'etc/ssh/sshd_config'), '-h', str(key)],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return dict(line.split(' ', 1) for line in result.stdout.splitlines() if ' ' in line)
+
+    def setUp(self):
+        # The public checkout intentionally excludes these hooks.
+        if not (ROOT / 'elements/custom-ubuntu/finalise.d/10-sshd').exists():
+            self.skipTest('site-specific sshd hooks are not included in this checkout')
+
+    def test_ssh_passwords_are_off_unless_requested(self):
+        for distro in self.DISTROS:
+            for value, allowed in [(None, False), ('0', False), ('1', True)]:
+                with self.subTest(distro=distro, value=value), tempfile.TemporaryDirectory() as tmp:
+                    root = self.scratch(tmp)
+                    result = self.run_hooks(distro, root, value)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    cloud = yaml.safe_load(
+                        (root / 'etc/cloud/cloud.cfg.d/80-cloud-config.cfg').read_text())
+                    self.assertIs(cloud['ssh_pwauth'], allowed)
+                    sshd = self.effective(root)
+                    self.assertEqual(sshd['passwordauthentication'], 'yes' if allowed else 'no')
+                    self.assertEqual(sshd['permitrootlogin'],
+                                     'yes' if allowed else 'without-password')
+                    if not allowed:
+                        self.assertEqual(sshd['kbdinteractiveauthentication'], 'no')
+
+    def test_user_data_can_enable_passwords_but_not_for_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.scratch(tmp)
+            self.assertEqual(self.run_hooks('ubuntu', root, '0').returncode, 0)
+            (root / 'etc/ssh/sshd_config.d/50-cloud-init.conf').write_text('PasswordAuthentication yes\n')
+            sshd = self.effective(root)
+            self.assertEqual(sshd['passwordauthentication'], 'yes')
+            self.assertEqual(sshd['permitrootlogin'], 'without-password')
+
+    def test_build_fails_when_sshd_would_ignore_the_setting(self):
+        for distro in self.DISTROS:
+            with self.subTest(distro=distro), tempfile.TemporaryDirectory() as tmp:
+                result = self.run_hooks(distro, self.scratch(tmp, include=False), '0')
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('does not include sshd_config.d', result.stderr)
+
 class CleanupRegressionTests(unittest.TestCase):
     def test_volume_group_and_detach_require_owned_backing_files(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,4 +1,4 @@
-# ansible-core 2.18 requires Python 3.11+ on the control node.
+# ansible-core 2.18 supports Python 3.11-3.13 on the control node.
 ansible-core==2.18.18
 diskimage-builder==3.44.0
 

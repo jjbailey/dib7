@@ -37,7 +37,7 @@
           ansible.builtin.script: "{{ playbook_dir }}/../bin/cleanup-dib-build.sh"
           environment:
             DIB_BUILD_DIR: "{{ build_dir }}"
-            DIB_TMP_DIR: "{{ (ansible_env.TMPDIR | default('/tmp')) ~ '/dib_' }}"
+            DIB_TMP_DIR: "{{ (ansible_facts['env']['TMPDIR'] | default('/tmp')) ~ '/dib_' }}"
             DIB_VG_NAME: "{{ dib_vg_name | default('vg1') }}"
           become: true
           changed_when: false
@@ -69,12 +69,15 @@
               --logfile {{ build_dir }}/{{ image_name }}.log
               {{ elements_base }} {{ elements_custom }}
           environment:
-            PATH: "{{ path }}"
+            # DIB calls `sudo -E` for commands inside the target chroot.
+            # Ubuntu's sudo-rs ignores bare -E, so use the repo wrapper first.
+            PATH: "{{ playbook_dir }}/../libexec/dib-build:{{ path }}"
             ELEMENTS_PATH: "{{ elements_path }}"
             DIB_RELEASE: "{{ dib_release }}"
             DIB_BLOCK_DEVICE: "{{ dib_block_device }}"
             DIB_BLOCK_DEVICE_CONFIG: "{{ dib_block_device_config }}"
             DIB_OPENSSH_SERVER_HARDENING: "{{ dib_openssh_server_hardening }}"
+            DIB7_SSH_PASSWORD_AUTH: "{{ '1' if image_ssh_password_auth | bool else '0' }}"
             DIB_BOOTLOADER_DEFAULT_CMDLINE: "{{ dib_bootloader_default_cmdline }}"
             DPKG_OPTS: "{{ dpkg_opts }}"
             DEBIAN_FRONTEND: "{{ debian_frontend }}"
