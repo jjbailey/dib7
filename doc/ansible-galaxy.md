@@ -7,6 +7,10 @@ ansible-core 2.18.18. To install the pinned set in one step:
 ~/.dib7/bin/ansible-galaxy collection install -r requirements.yml
 ```
 
+If Ansible Galaxy is down, install the same versions from their Git
+repositories instead with `~/.dib7/bin/ansible-galaxy collection install -r requirements-git.yml`.
+Change the versions in both files together.
+
 The per-collection commands below install the latest available version
 instead, which may not match the pins. Use them for ad hoc checks.
 

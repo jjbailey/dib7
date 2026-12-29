@@ -58,6 +58,9 @@ Then install the pinned Galaxy collections:
 ~/.dib7/bin/ansible-galaxy collection install -r requirements.yml
 ```
 
+If Ansible Galaxy is down, use `requirements-git.yml` instead; see
+[ansible-galaxy.md](ansible-galaxy.md).
+
 The Azure collection's SDK dependencies are kept in the collection's own
 `requirements.txt`, not in the repository's. Install them after the collection;
 see [azure.md](azure.md).

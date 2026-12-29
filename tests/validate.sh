@@ -68,6 +68,35 @@ else
     fail "installed Ansible collections do not match requirements.yml"
 fi
 
+echo "== Galaxy fallback =="
+if "$python_bin" - << 'PYTHON'
+import yaml
+
+def load(path):
+    with open(path, encoding="utf-8") as stream:
+        return yaml.safe_load(stream)["collections"]
+
+# Repository names differ from collection names, and tags may start with "v".
+aliases = {
+    "ansible-collections-openstack": "openstack.cloud",
+    "azure": "azure.azcollection",
+}
+fallback = {}
+for entry in load("requirements-git.yml"):
+    repository = entry["name"].rsplit("/", 1)[-1].removesuffix(".git")
+    fallback[aliases.get(repository, repository)] = str(entry["version"]).removeprefix("v")
+for entry in load("requirements.yml"):
+    name, expected = entry["name"], str(entry["version"])
+    if fallback.get(name) != expected:
+        raise SystemExit(f"{name}: requirements.yml has {expected}, "
+                         f"requirements-git.yml has {fallback.get(name, 'nothing')}")
+PYTHON
+then
+    echo "  ok   requirements-git.yml matches requirements.yml"
+else
+    fail "requirements-git.yml does not match requirements.yml"
+fi
+
 echo "== Fedora DIB compatibility =="
 site_packages="$($python_bin -c 'import site; print(site.getsitepackages()[0])')"
 fedora_element="$site_packages/diskimage_builder/elements/fedora/root.d/10-fedora-cloud-image"

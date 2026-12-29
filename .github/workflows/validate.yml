@@ -26,7 +26,10 @@ jobs:
           python -m venv "$HOME/.dib7"
           "$HOME/.dib7/bin/python3" -m pip install --upgrade pip setuptools wheel
           "$HOME/.dib7/bin/python3" -m pip install -r requirements.txt -r requirements-dev.txt
-          "$HOME/.dib7/bin/ansible-galaxy" collection install -r requirements.yml
+          "$HOME/.dib7/bin/ansible-galaxy" collection install -r requirements.yml || {
+            echo "::warning::Ansible Galaxy install failed; using requirements-git.yml"
+            "$HOME/.dib7/bin/ansible-galaxy" collection install -r requirements-git.yml
+          }
           azure_requirements="$HOME/.ansible/collections/ansible_collections/azure/azcollection/requirements.txt"
           test -f "$azure_requirements"
           "$HOME/.dib7/bin/python3" -m pip install -r "$azure_requirements"
