@@ -5,13 +5,32 @@
 #
 # azure.azcollection keeps its Python SDK pins in its own requirements.txt;
 # install that into the venv after this file (doc/azure.md).
+#
+# Collections come from their Git repositories, not from Ansible Galaxy, whose
+# servers were breached in December 2026. Each is pinned to a commit, because a
+# tag can be moved. Install them with:
+#
+#   ansible-galaxy collection install --no-deps -r requirements.yml
+#
+# --no-deps keeps Galaxy out of it, so list every dependency here too. The
+# comment after each commit names the collection and its version. It is not
+# optional: tests/validate.sh compares it with what is installed. To find the
+# commit of a new release:
+#
+#   git ls-remote REPOSITORY 'refs/tags/VERSION' 'refs/tags/VERSION^{}'
+#
+# Use the ^{} line when there is one.
 collections:
   # amazon.aws 11.x requires ansible-core >= 2.17.
-  - name: amazon.aws
-    version: 11.4.0
-  - name: azure.azcollection
-    version: 4.1.0
-  - name: google.cloud
-    version: 1.13.0
-  - name: openstack.cloud
-    version: 2.6.0
+  - name: https://github.com/ansible-collections/amazon.aws.git
+    type: git
+    version: 8ff76a823b69d888e2306265f5bd91796bf81cbd # amazon.aws 11.4.0
+  - name: https://github.com/ansible-collections/azure.git
+    type: git
+    version: f37716c698bccee2fe15fe5fbddd01bd085232de # azure.azcollection 4.1.0
+  - name: https://github.com/ansible-collections/google.cloud.git
+    type: git
+    version: 320569c023938cefc14c974d7fb471b09f4b104b # google.cloud 1.13.0
+  - name: https://opendev.org/openstack/ansible-collections-openstack.git
+    type: git
+    version: 2419b6e30ca196d1daf0e2b4ee00e97426321993 # openstack.cloud 2.6.0

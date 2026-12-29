@@ -52,13 +52,13 @@ Run these from the project root:
 This installs `diskimage-builder`, `ansible-core`, `PyYAML`, and the
 controller-side cloud SDKs used by the project playbooks.
 
-Then install the pinned Galaxy collections:
+Then install the pinned Ansible collections:
 
 ```bash
-~/.dib7/bin/ansible-galaxy collection install -r requirements.yml
+~/.dib7/bin/ansible-galaxy collection install --no-deps -r requirements.yml
 ```
 
-If Ansible Galaxy is down, use `requirements-git.yml` instead; see
+They come from Git, not from Ansible Galaxy; see
 [ansible-galaxy.md](ansible-galaxy.md).
 
 The Azure collection's SDK dependencies are kept in the collection's own

@@ -133,11 +133,11 @@ hand-off.
    builds from it. See
    [doc/python3-virtualenv.md](doc/python3-virtualenv.md).
 
-2. **diskimage-builder, Python, and Ansible Galaxy Dependencies**
+2. **diskimage-builder, Python, and Ansible Collection Dependencies**
 
    ```bash
    ~/.dib7/bin/python3 -m pip install -r requirements.txt
-   ~/.dib7/bin/ansible-galaxy collection install -r requirements.yml
+   ~/.dib7/bin/ansible-galaxy collection install --no-deps -r requirements.yml
    ```
 
    The `ensurepip` command bootstraps pip in the venv. The `pip install`
@@ -381,7 +381,7 @@ dib7/
 
 - `doc/adding-distros-and-releases.md` - how to add a new distro family or a
   new version of an existing distro
-- `doc/ansible-galaxy.md` - installing and verifying the Ansible Galaxy
+- `doc/ansible-galaxy.md` - installing and verifying the Ansible
   collections used by DIB7
 - `doc/aws-supported-images.md` - AWS VM Import/Export Linux distribution support
 - `doc/azure.md` - Azure managed-image import, its vault, collection, and reconciler
@@ -743,8 +743,8 @@ executed by the local suite.
      first if you need to keep the existing image
 
 4. **Ansible Collection Issues**
-   - Update collections: `~/.dib7/bin/ansible-galaxy collection install --force`
-     `<collection>`
+   - Reinstall the pinned collections:
+     `~/.dib7/bin/ansible-galaxy collection install --force --no-deps -r requirements.yml`
    - Check collection compatibility with Ansible version
 
 ### Debug Mode

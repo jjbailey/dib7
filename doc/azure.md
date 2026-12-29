@@ -126,7 +126,7 @@ Install the collection with the other pins, then install its own SDK
 requirements into the same virtual environment Ansible uses:
 
 ```bash
-~/.dib7/bin/ansible-galaxy collection install -r requirements.yml
+~/.dib7/bin/ansible-galaxy collection install --no-deps -r requirements.yml
 ```
 
 The collection's Python SDK dependencies are maintained in its own
@@ -140,14 +140,13 @@ Ansible:
 
 That is separate from the repository's root `requirements.txt`, which contains
 the core DIB tools and the controller-side SDK requirements used by the
-existing AWS, GCP, and OpenStack playbooks. If Ansible Galaxy is configured to
+existing AWS, GCP, and OpenStack playbooks. If `ansible-galaxy` is configured to
 install collections in a different directory, use the installed collection's
 `requirements.txt` at that location.
 
 The Azure collection requires Python 3.10 or newer and ansible-core 2.16 or
 newer; DIB7's shared environment uses Python 3.11-3.13 and ansible-core 2.18.18.
-See the [Azure collection installation instructions](https://github.com/ansible-collections/azure#installation)
-and [Ansible Galaxy collection page](https://galaxy.ansible.com/ui/repo/published/azure/azcollection/).
+See the [Azure collection repository](https://github.com/ansible-collections/azure).
 
 ## Azure CLI on Ubuntu
 

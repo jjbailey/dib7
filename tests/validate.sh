@@ -37,12 +37,19 @@ echo "== collection versions =="
 ansible_galaxy="$venv_bin/ansible-galaxy"
 if "$python_bin" - "$ansible_galaxy" << 'PYTHON'
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 import yaml
 
-requirements = yaml.safe_load(Path("requirements.yml").read_text())
+# Each pin is a commit; the comment after it gives the collection and version.
+text = Path("requirements.yml").read_text(encoding="utf-8")
+entries = yaml.safe_load(text)["collections"]
+pins = re.findall(r"^    version: [0-9a-f]{40} # (\S+) (\S+)$", text, flags=re.MULTILINE)
+if len(pins) != len(entries) or any(entry.get("type") != "git" for entry in entries):
+    raise SystemExit("requirements.yml: every collection needs type: git and "
+                     "'version: <40-digit commit> # <collection> <version>'")
 installed = json.loads(subprocess.check_output(
     [sys.argv[1], "collection", "list", "--format", "json"],
     text=True,
@@ -53,9 +60,7 @@ for location in installed.values():
     for name, metadata in location.items():
         versions[name] = metadata.get("version")
 missing = []
-for requirement in requirements.get("collections", []):
-    name = requirement["name"]
-    expected = str(requirement["version"])
+for name, expected in pins:
     actual = versions.get(name)
     if actual != expected:
         missing.append(f"{name}: expected {expected}, found {actual or 'missing'}")
@@ -66,35 +71,6 @@ then
     echo "  ok   pinned Ansible collections"
 else
     fail "installed Ansible collections do not match requirements.yml"
-fi
-
-echo "== Galaxy fallback =="
-if "$python_bin" - << 'PYTHON'
-import yaml
-
-def load(path):
-    with open(path, encoding="utf-8") as stream:
-        return yaml.safe_load(stream)["collections"]
-
-# Repository names differ from collection names, and tags may start with "v".
-aliases = {
-    "ansible-collections-openstack": "openstack.cloud",
-    "azure": "azure.azcollection",
-}
-fallback = {}
-for entry in load("requirements-git.yml"):
-    repository = entry["name"].rsplit("/", 1)[-1].removesuffix(".git")
-    fallback[aliases.get(repository, repository)] = str(entry["version"]).removeprefix("v")
-for entry in load("requirements.yml"):
-    name, expected = entry["name"], str(entry["version"])
-    if fallback.get(name) != expected:
-        raise SystemExit(f"{name}: requirements.yml has {expected}, "
-                         f"requirements-git.yml has {fallback.get(name, 'nothing')}")
-PYTHON
-then
-    echo "  ok   requirements-git.yml matches requirements.yml"
-else
-    fail "requirements-git.yml does not match requirements.yml"
 fi
 
 echo "== Fedora DIB compatibility =="
@@ -382,7 +358,8 @@ fi
 echo "== ansible lint =="
 if [ ! -x "$venv_bin/ansible-lint" ] ; then
     fail "ansible-lint is missing; install requirements-dev.txt in $venv_root"
-elif PATH="$venv_bin:$PATH" "$venv_bin/ansible-lint" playbooks/ ; then
+# --offline: otherwise ansible-lint downloads the collections again itself.
+elif PATH="$venv_bin:$PATH" "$venv_bin/ansible-lint" --offline playbooks/ ; then
     echo "  ok   ansible-lint"
 else
     fail "ansible-lint reported violations"
