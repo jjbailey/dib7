@@ -2,6 +2,10 @@
 # diskimage-builder 3.44 uses `sudo -E` to pass build variables into its
 # target chroot. Ubuntu's sudo-rs ignores bare -E, so translate that one form
 # to the supported explicit variable list. Other sudo calls pass through.
+#
+# An explicit list overrides what sudo sets for root, which -E does not. Leave
+# out the login name and PATH, so root commands run as root and do not search
+# the caller's own directories first.
 
 if [[ ${1-} == -E ]] ; then
     shift
@@ -9,6 +13,9 @@ if [[ ${1-} == -E ]] ; then
     preserve_env=
     while IFS= read -r name ; do
         [[ $name =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ && $name != SUDO_* ]] || continue
+        case "$name" in
+            USER | LOGNAME | MAIL | PATH) continue ;;
+        esac
         preserve_env+="${preserve_env:+,}${name}"
     done < <(compgen -e)
 

@@ -1,0 +1,36 @@
+#!/bin/bash
+# 10-sshd
+# vim: set tabstop=4 shiftwidth=4 expandtab:
+
+[ ${DIB_DEBUG_TRACE:-0} -gt 0 ] && set -x
+set -eu
+set -o pipefail
+
+# The bootstrap passwords set by 20-useradd are public knowledge, so SSH takes
+# keys only unless the build sets image_ssh_password_auth. They still work on
+# the console.
+
+if [ "${DIB7_SSH_PASSWORD_AUTH:-0}" = 1 ] ; then
+    # permit root login for debugging and reconfig before cloud-init
+    sed -i -e '/^#PermitRootLogin /s/^.*/PermitRootLogin yes/' /etc/ssh/sshd_config
+    exit 0
+fi
+
+# sshd ignores the drop-in without this line, which would leave passwords on.
+if ! grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config ; then
+    echo "10-sshd: ERROR: sshd_config does not include sshd_config.d" >&2
+    exit 1
+fi
+
+# sshd keeps the first value it reads. 60 sorts after cloud-init's
+# 50-cloud-init.conf, so user data can still turn passwords on for one instance.
+# This file covers an instance where cloud-init never runs.
+mkdir -p /etc/ssh/sshd_config.d
+cat > /etc/ssh/sshd_config.d/60-dib7.conf << EOF
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+EOF
+chmod 600 /etc/ssh/sshd_config.d/60-dib7.conf
+
+exit 0

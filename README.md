@@ -201,8 +201,8 @@ hand-off.
 
    Ubuntu 25.10 and later use sudo-rs by default, which ignores DIB's bare
    `sudo -E`. The build playbook adds a project-local wrapper for DIB that
-   passes exported variables with `--preserve-env`; no system sudo changes
-   are needed.
+   passes exported variables with `--preserve-env`, except `PATH` and the
+   login name, which stay root's; no system sudo changes are needed.
 
    `ovftool` is installed separately; see
    [doc/ovftool.md](doc/ovftool.md) for the tested 5.1.0 Linux installation.
@@ -600,8 +600,9 @@ distro's own name (`ubuntu`, `debian`, `fedora`, `rocky`), except CentOS Stream,
 which uses `cloud-user`. The temporary password is the account name in every
 case, `root`/`root` also works, and each account has passwordless sudo.
 
-Images whose element has the `finalise.d/10-sshd` hook accept SSH keys only, so
-deployments must supply a public key. To allow the passwords over SSH too,
+Images accept SSH keys only, so deployments must supply a public key. The
+element's `finalise.d/10-sshd` hook does this, and the build stops if the hook
+is missing or not executable. To allow the passwords over SSH too,
 including for root, build with `-e image_ssh_password_auth=true`. Do that only
 for images that stay on a private network. Images built before this option
 existed accept the passwords until they are rebuilt.

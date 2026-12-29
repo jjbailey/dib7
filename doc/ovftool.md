@@ -101,6 +101,7 @@ test -n "$ovftool_bin"
 
 sudo install -d -m 0755 /opt/ovftool-5.1.0
 sudo cp -a "$(dirname "$ovftool_bin")/." /opt/ovftool-5.1.0/
+sudo chown -R root:root /opt/ovftool-5.1.0
 sudo chmod 0755 /opt/ovftool-5.1.0/ovftool
 sudo ln -sfn /opt/ovftool-5.1.0/ovftool /usr/local/bin/ovftool
 

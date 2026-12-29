@@ -429,6 +429,50 @@ else:
         self.assertEqual((self.directory / 'test-base.converted').read_text(), '1790000000\n')
         self.assertFalse((self.directory / '.test-base.vmdk.partial').exists())
 
+    def test_build_refuses_a_missing_or_disabled_sshd_hook(self):
+        tasks = tasks_file('build-qcow2.yml')[0]['tasks'][1]['block'][:2]
+        self.assertIn('10-sshd', tasks[0]['ansible.builtin.stat']['path'])
+        hook = self.directory / 'elements/custom-test/finalise.d/10-sshd'
+        variables = {'elements_path': f"{self.directory}/other:{self.directory}/elements",
+                     'elements_custom': 'custom-test', 'image_ssh_password_auth': False}
+        for mode, password_auth, allowed in [
+            (None, False, False), (None, True, True), (0o644, False, False), (0o755, False, True),
+        ]:
+            with self.subTest(mode=mode, password_auth=password_auth):
+                if mode is not None:
+                    hook.parent.mkdir(parents=True, exist_ok=True)
+                    hook.touch()
+                    hook.chmod(mode)
+                result = self.run_tasks(tasks, {**variables, 'image_ssh_password_auth': password_auth})
+                if allowed:
+                    self.assert_success(result)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('finalise.d/10-sshd', result.stdout)
+
+class SudoWrapperTests(unittest.TestCase):
+    def run_wrapper(self, *arguments):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / 'sudo'
+            fake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+            fake.chmod(0o755)
+            script = (ROOT / 'libexec/dib-build/sudo').read_text().replace('/usr/bin/sudo', str(fake))
+            env = {'PATH': '/usr/bin:/bin', 'USER': 'builder', 'LOGNAME': 'builder', 'MAIL': '/m',
+                   'SUDO_USER': 'x', 'DIB_RELEASE': 'noble', 'TMP_MOUNT_PATH': '/mnt'}
+            result = subprocess.run(['bash', '-c', script, 'sudo', *arguments], env=env, text=True,
+                                    capture_output=True, timeout=30, check=True)
+        return result.stdout.splitlines()
+
+    def test_build_variables_pass_but_the_caller_identity_and_path_do_not(self):
+        preserved, *command = self.run_wrapper('-E', 'chroot', '/mnt', 'a b')
+        names = set(preserved.removeprefix('--preserve-env=').split(','))
+        self.assertLessEqual({'DIB_RELEASE', 'TMP_MOUNT_PATH'}, names)
+        self.assertTrue(names.isdisjoint({'USER', 'LOGNAME', 'MAIL', 'PATH', 'SUDO_USER'}), names)
+        self.assertEqual(command, ['chroot', '/mnt', 'a b'])
+
+    def test_other_calls_pass_through(self):
+        self.assertEqual(self.run_wrapper('-n', 'true'), ['-n', 'true'])
+
 class PackageHookRegressionTests(unittest.TestCase):
     def test_required_packages_fail_build_and_optional_failures_do_not(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -533,11 +577,6 @@ class SshPasswordAuthTests(unittest.TestCase):
                                 text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         return dict(line.split(' ', 1) for line in result.stdout.splitlines() if ' ' in line)
-
-    def setUp(self):
-        # The public checkout intentionally excludes these hooks.
-        if not (ROOT / 'elements/custom-ubuntu/finalise.d/10-sshd').exists():
-            self.skipTest('site-specific sshd hooks are not included in this checkout')
 
     def test_ssh_passwords_are_off_unless_requested(self):
         for distro in self.DISTROS:
