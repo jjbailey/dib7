@@ -626,6 +626,67 @@ class SshPasswordAuthTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn('does not include sshd_config.d', result.stderr)
 
+class BuildHostCheckTests(unittest.TestCase):
+    TOOLS = ('qemu-img', 'kpartx', 'debootstrap', 'parted', 'mkfs.vfat', 'sgdisk',
+             'mksquashfs', 'guestfish', 'lvcreate')
+
+    def check(self, *options, created=None, core=None, absent=()):
+        """Run the check against a stand-in venv, with only stand-in tools on the path."""
+        pins = dict(re.findall(r'^([\w.-]+)==(\S+)', (ROOT / 'requirements.txt').read_text(), re.MULTILINE))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            venv, tools = root / 'venv', root / 'tools'
+            (venv / 'bin').mkdir(parents=True)
+            tools.mkdir()
+            packages = venv / 'packages'
+            for name, version in (('ansible-core', core or pins['ansible-core']),
+                                  ('diskimage-builder', pins['diskimage-builder'])):
+                info = packages / f'{name.replace("-", "_")}-{version}.dist-info'
+                info.mkdir(parents=True)
+                (info / 'METADATA').write_text(f'Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n')
+            (venv / 'pyvenv.cfg').write_text(
+                f'version = {created or "%d.%d" % sys.version_info[:2]}.1\n')
+            python = venv / 'bin/python3'
+            python.write_text(f'#!/bin/bash\nPYTHONPATH={packages} exec {sys.executable} -S "$@"\n')
+            python.chmod(0o755)
+            for name in set(self.TOOLS) - set(absent):
+                (tools / name).write_text('#!/bin/bash\n')
+                (tools / name).chmod(0o755)
+            for name in ('bash', 'dirname'):
+                (tools / name).symlink_to(shutil.which(name))
+            # Without this, tools installed on the test machine would be found.
+            script = (ROOT / 'bin/check-build-host.sh').read_text()
+            self.assertIn(':/usr/sbin:/sbin"', script)
+            (root / 'bin').mkdir()
+            copy_path = root / 'bin/check-build-host.sh'
+            copy_path.write_text(script.replace(':/usr/sbin:/sbin"', '"'))
+            shutil.copy(ROOT / 'requirements.txt', root)
+            return subprocess.run(['bash', str(copy_path), *options], text=True, capture_output=True, timeout=30,
+                                  env={'PATH': str(tools), 'HOME': tmp, 'DIB7_VENV_BIN': str(venv / 'bin')})
+
+    def test_a_ready_machine_passes_quietly(self):
+        result = self.check()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
+
+    def test_every_problem_is_reported_at_once(self):
+        result = self.check(created='3.9', absent=('kpartx', 'mkfs.vfat'))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('was created for Python 3.9', result.stderr)
+        self.assertIn('sudo apt install -y kpartx dosfstools\n', result.stderr)
+
+    def test_an_outdated_ansible_is_refused(self):
+        result = self.check(core='2.18.18')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('(found 2.18.18)', result.stderr)
+
+    def test_venv_option_skips_system_packages(self):
+        self.assertEqual(self.check('--venv', absent=self.TOOLS).returncode, 0)
+
+    def test_build_checks_before_it_removes_the_stamps(self):
+        names = [task['name'] for task in tasks_file('build-qcow2.yml')[0]['tasks'][1]['block']]
+        self.assertLess(names.index('Check that this machine can build images'),
+                        names.index("Remove the previous build's stamps"))
+
 class CleanupRegressionTests(unittest.TestCase):
     def test_volume_group_and_detach_require_owned_backing_files(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -11,6 +11,9 @@ it has no effect on the other builds. See [fedora.md](fedora.md).
 All five inventory groups point at this one environment through `venv_bin` in
 `group_vars/all/main.yml`. See [group-vars-all.md](group-vars-all.md).
 
+Create `~/.dib7` on each machine that runs builds. Do not copy it from another
+machine: it only works with the Python version it was created for.
+
 ## 1. Install Required System Packages
 
 The control node can run Ubuntu 24.04 or 26.04 with its default `python3`
@@ -142,6 +145,13 @@ copy silently keeps running whatever the original resolved.
 ```bash
 sudo apt install -y qemu-utils kpartx debootstrap \
     parted dosfstools gdisk squashfs-tools libguestfs-tools lvm2
+```
+
+Check that the machine is ready. This prints nothing when it is, and otherwise
+lists what to fix. Every build runs the same check first.
+
+```bash
+bin/check-build-host.sh
 ```
 
 ## 8. Test a Simple Image Build

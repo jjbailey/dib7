@@ -358,6 +358,7 @@ dib7/
 │   ├── reconcile-catalog-openstack.py # Removes catalog images gone from OpenStack
 │   ├── reconcile-catalog-vsphere.py # Removes catalog objects gone from vSphere
 │   ├── reconcile_catalog_common.py # Shared catalog reconciliation logic
+│   ├── check-build-host.sh      # Checks the venv and system packages before a build
 │   ├── cleanup-dib-build.sh     # Removes leftovers from failed DIB builds
 │   ├── inspect-qcow2.sh         # Script for examining and modifying virtual machines
 │   └── *-vault.sh               # Vault management scripts

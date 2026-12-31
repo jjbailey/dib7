@@ -43,6 +43,14 @@
             quiet: true
           when: not (image_ssh_password_auth | bool)
 
+        # Also before the stamps go, for the same reason.
+        - name: Check that this machine can build images
+          ansible.builtin.command:
+            argv: [bash, "{{ playbook_dir }}/../bin/check-build-host.sh"]
+          environment:
+            DIB7_VENV_BIN: "{{ venv_bin }}"
+          changed_when: false
+
         # The stamps go first and are removed unconditionally, before anything
         # that can fail: from here until the build succeeds there is no
         # artifact any later stage should touch, and dropping the convert stamp
