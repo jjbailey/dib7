@@ -23,6 +23,9 @@ esac
 
 repo_dir="$(CDPATH='' builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." > /dev/null && builtin pwd -P)"
 venv_bin="${DIB7_VENV_BIN:-$HOME/.dib7/bin}"
+while [[ $venv_bin == */ ]] ; do
+    venv_bin="${venv_bin%/}"
+done
 venv_root="${venv_bin%/bin}"
 problems=0
 

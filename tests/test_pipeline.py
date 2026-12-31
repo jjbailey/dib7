@@ -630,7 +630,7 @@ class BuildHostCheckTests(unittest.TestCase):
     TOOLS = ('qemu-img', 'kpartx', 'debootstrap', 'parted', 'mkfs.vfat', 'sgdisk',
              'mksquashfs', 'guestfish', 'lvcreate')
 
-    def check(self, *options, created=None, core=None, absent=()):
+    def check(self, *options, created=None, core=None, absent=(), trailing_slash=False):
         """Run the check against a stand-in venv, with only stand-in tools on the path."""
         pins = dict(re.findall(r'^([\w.-]+)==(\S+)', (ROOT / 'requirements.txt').read_text(), re.MULTILINE))
         with tempfile.TemporaryDirectory() as tmp:
@@ -661,8 +661,9 @@ class BuildHostCheckTests(unittest.TestCase):
             copy_path = root / 'bin/check-build-host.sh'
             copy_path.write_text(script.replace(':/usr/sbin:/sbin"', '"'))
             shutil.copy(ROOT / 'requirements.txt', root)
+            venv_bin = f"{venv / 'bin'}/" if trailing_slash else str(venv / 'bin')
             return subprocess.run(['bash', str(copy_path), *options], text=True, capture_output=True, timeout=30,
-                                  env={'PATH': str(tools), 'HOME': tmp, 'DIB7_VENV_BIN': str(venv / 'bin')})
+                                  env={'PATH': str(tools), 'HOME': tmp, 'DIB7_VENV_BIN': venv_bin})
 
     def test_a_ready_machine_passes_quietly(self):
         result = self.check()
@@ -673,6 +674,11 @@ class BuildHostCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('was created for Python 3.9', result.stderr)
         self.assertIn('sudo apt install -y kpartx dosfstools\n', result.stderr)
+
+    def test_trailing_slash_in_venv_bin_still_checks_python_version(self):
+        result = self.check('--venv', created='3.9', trailing_slash=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('was created for Python 3.9', result.stderr)
 
     def test_an_outdated_ansible_is_refused(self):
         result = self.check(core='2.18.18')

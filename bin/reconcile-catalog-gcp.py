@@ -7,6 +7,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -44,7 +45,7 @@ def validate_artifact_id(artifact_id, project):
         or parts[1:4] != ["compute", "v1", "projects"]
         or parts[4] != str(project)
         or parts[5:7] != ["global", "images"]
-        or not parts[7]
+        or not re.fullmatch(r"[a-z](?:[-a-z0-9]*[a-z0-9])?", parts[7])
     ):
         raise ValueError(
             f"GCP catalog artifact_id must be a canonical image self-link "

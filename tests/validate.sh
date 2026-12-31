@@ -13,6 +13,9 @@ cd "$repo_dir"
 # CLAUDE.md mandates the patched venv at ~/.dib7/bin/ansible-playbook, not
 # whatever ansible-playbook happens to be first on PATH.
 venv_bin="${DIB7_VENV_BIN:-$HOME/.dib7/bin}"
+while [[ $venv_bin == */ ]] ; do
+    venv_bin="${venv_bin%/}"
+done
 ansible_playbook="$venv_bin/ansible-playbook"
 python_bin="$venv_bin/python3"
 

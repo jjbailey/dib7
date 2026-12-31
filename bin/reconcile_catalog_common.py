@@ -215,14 +215,16 @@ def read_vault(vault_file):
             text=True,
             timeout=VAULT_TIMEOUT_SECONDS,
         )
-    except subprocess.TimeoutExpired as error:
+    except subprocess.TimeoutExpired:
+        # Drop the cause: TimeoutExpired retains captured output, which can
+        # include partial decrypted vault data.
         raise ValueError(
             f"ansible-vault timed out after {VAULT_TIMEOUT_SECONDS} seconds decrypting {vault_file}"
-        ) from error
+        ) from None
     except subprocess.CalledProcessError as error:
         raise ValueError(
             f"ansible-vault could not decrypt {vault_file} (exit status {error.returncode})"
-        ) from error
+        ) from None
     import yaml
 
     document = yaml.safe_load(result.stdout)
