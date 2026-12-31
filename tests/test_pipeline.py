@@ -450,6 +450,17 @@ else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('finalise.d/10-sshd', result.stdout)
 
+@unittest.skipUnless((VENV_BIN / 'ansible').is_file(), 'requires project Ansible venv')
+class ModuleInterpreterTests(unittest.TestCase):
+    def test_modules_run_with_the_venv_python(self):
+        """The cloud modules need SDKs that only the venv is sure to have."""
+        result = subprocess.run(
+            [str(VENV_BIN / 'ansible'), '-i', 'hosts.yml', 'ubuntu24045',
+             '-m', 'ansible.builtin.setup', '-a', 'gather_subset=!all,!min,python'],
+            cwd=ROOT, text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, rf'"?executable"?: "?{re.escape(str(VENV_BIN))}/python')
+
 class SudoWrapperTests(unittest.TestCase):
     def run_wrapper(self, *arguments):
         with tempfile.TemporaryDirectory() as tmp:
@@ -576,7 +587,11 @@ class SshPasswordAuthTests(unittest.TestCase):
         result = subprocess.run([sshd, '-T', '-f', str(root / 'etc/ssh/sshd_config'), '-h', str(key)],
                                 text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return dict(line.split(' ', 1) for line in result.stdout.splitlines() if ' ' in line)
+        settings = dict(line.split(' ', 1) for line in result.stdout.splitlines() if ' ' in line)
+        # Older OpenSSH releases print this value under its former name.
+        if settings.get('permitrootlogin') == 'without-password':
+            settings['permitrootlogin'] = 'prohibit-password'
+        return settings
 
     def test_ssh_passwords_are_off_unless_requested(self):
         for distro in self.DISTROS:
@@ -591,7 +606,7 @@ class SshPasswordAuthTests(unittest.TestCase):
                     sshd = self.effective(root)
                     self.assertEqual(sshd['passwordauthentication'], 'yes' if allowed else 'no')
                     self.assertEqual(sshd['permitrootlogin'],
-                                     'yes' if allowed else 'without-password')
+                                     'yes' if allowed else 'prohibit-password')
                     if not allowed:
                         self.assertEqual(sshd['kbdinteractiveauthentication'], 'no')
 
@@ -602,7 +617,7 @@ class SshPasswordAuthTests(unittest.TestCase):
             (root / 'etc/ssh/sshd_config.d/50-cloud-init.conf').write_text('PasswordAuthentication yes\n')
             sshd = self.effective(root)
             self.assertEqual(sshd['passwordauthentication'], 'yes')
-            self.assertEqual(sshd['permitrootlogin'], 'without-password')
+            self.assertEqual(sshd['permitrootlogin'], 'prohibit-password')
 
     def test_build_fails_when_sshd_would_ignore_the_setting(self):
         for distro in self.DISTROS:

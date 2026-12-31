@@ -1,5 +1,5 @@
 ---
-# Pin collection versions selected for ansible-core 2.18.
+# Pin collection versions selected for ansible-core 2.21.
 # Current playbooks use AWS, Azure, GCP, and OpenStack.
 # vSphere workflows shell out to local PowerShell helpers instead.
 #

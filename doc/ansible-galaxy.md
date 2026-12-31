@@ -1,7 +1,7 @@
 # Ansible Collection List
 
 The authoritative versions live in `requirements.yml`, pinned against
-ansible-core 2.18.18. To install the pinned set in one step:
+ansible-core 2.21.7. To install the pinned set in one step:
 
 ```bash
 ~/.dib7/bin/ansible-galaxy collection install --no-deps -r requirements.yml
@@ -15,7 +15,7 @@ as `amazon.aws`: that downloads from Galaxy. `requirements.yml` explains how to
 update a pin. Add `--force` to reinstall a version that is already present.
 
 Each collection declares a floor in its `meta/runtime.yml`. Against
-ansible-core 2.18.18 the pinned set stands at:
+ansible-core 2.21.7 the pinned set stands at:
 
 | Collection           | Pinned | `requires_ansible` | Status |
 | -------------------- | ------ | ------------------ | ------ |
@@ -36,7 +36,7 @@ grep -m1 requires_ansible \
 `community.general` (12.6.4) and `community.vmware` (5.10.0) are installed but
 are not listed in `requirements.yml` and are not referenced by any playbook —
 the vSphere workflows shell out to PowerShell helpers instead. Both declare
-`requires_ansible: >=2.17.0`, so both are satisfiable on ansible-core 2.18.18
+`requires_ansible: >=2.17.0`, so both are satisfiable on ansible-core 2.21.7
 if a playbook ever starts using them.
 
 ---

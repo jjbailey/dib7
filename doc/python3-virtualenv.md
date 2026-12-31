@@ -13,16 +13,14 @@ All five inventory groups point at this one environment through `venv_bin` in
 
 ## 1. Install Required System Packages
 
-The pinned `ansible-core` (2.18.18) supports Python 3.11 through 3.13 on the
-control node, so check the interpreter version before creating the venv.
-Ubuntu 26.04's default Python 3.14 is outside that range; use an installed
-Python 3.13 interpreter there and substitute `python3.13` in the venv creation
-command below.
+The control node can run Ubuntu 24.04 or 26.04 with its default `python3`
+(3.12 or 3.14). The pinned `ansible-core` (2.21.7) supports Python 3.12 through
+3.14, so check the interpreter version before creating the venv.
 
 ```bash
 sudo apt update
 sudo apt install -y python3 python3-venv python3-pip git
-python3 --version   # must report 3.11, 3.12, or 3.13
+python3 --version   # must report 3.12, 3.13, or 3.14
 ```
 
 If using a Python interpreter other than Ubuntu's default, install that
@@ -107,7 +105,7 @@ upstream fix.
 ## 6. Verify Installation
 
 ```bash
-~/.dib7/bin/ansible --version              # expect ansible-core 2.18.18
+~/.dib7/bin/ansible --version              # expect ansible-core 2.21.7
 ~/.dib7/bin/disk-image-create --version    # expect 3.44.0
 ```
 
@@ -167,6 +165,14 @@ source ~/.dib7/bin/activate
 ```
 
 ## Upgrading
+
+After an Ubuntu release upgrade, `python3` is a different version and no longer
+sees the packages installed in `~/.dib7`. Move the old environment aside and
+repeat sections 2-5, including the Azure SDK requirements:
+
+```bash
+mv ~/.dib7 ~/.dib7.old
+```
 
 `requirements.txt` pins every package exactly: `ansible-core`,
 `diskimage-builder`, and the controller-side SDKs. After changing a pin, reinstall, re-apply the Fedora and/or CentOS patch if needed, and

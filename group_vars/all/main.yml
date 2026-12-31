@@ -10,6 +10,11 @@
 venv_bin: "{{ ansible_facts['env']['HOME'] }}/.dib7/bin"
 path: "{{ venv_bin }}:{{ ansible_facts['env']['PATH'] }}"
 
+# Run modules with the Python that runs Ansible. Otherwise Ansible picks the
+# system python3, which does not see the cloud SDKs installed in the venv.
+# Every host in hosts.yml is local; override this for a remote build host.
+ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
 # Control-host data lives under artifact_root, which comes from
 # -e artifact_root=, else $ARTIFACT_ROOT, else /work/dib7. Build outputs use
 # $DIB7_BUILD_DIR when set, else artifact_root/builds. Vault and catalog paths

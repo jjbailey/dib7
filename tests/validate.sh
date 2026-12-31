@@ -32,6 +32,24 @@ if [ -x "$ansible_playbook" ] && [ -x "$python_bin" ] &&
 else
     fail "missing venv entry point(s) under $venv_bin"
 fi
+# An OS upgrade can replace the Python under an existing venv, which hides every
+# package installed for the old version.
+if "$python_bin" - "$venv_root/pyvenv.cfg" << 'PYTHON'
+import re
+import sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+created = re.search(r"^version(?:_info)? = (\d+\.\d+)", text, flags=re.MULTILINE)
+running = "%d.%d" % sys.version_info[:2]
+if created and created.group(1) != running:
+    raise SystemExit(f"created for Python {created.group(1)}, now runs {running}")
+PYTHON
+then
+    echo "  ok   venv Python version"
+else
+    fail "recreate $venv_root; see doc/python3-virtualenv.md"
+fi
 
 echo "== collection versions =="
 ansible_galaxy="$venv_bin/ansible-galaxy"

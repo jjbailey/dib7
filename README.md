@@ -1,7 +1,7 @@
 # DIB7 - Disk Image Builder
 
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![Ansible](https://img.shields.io/badge/Ansible-2.18.18-orange.svg)](https://ansible.com/)
+[![Ansible](https://img.shields.io/badge/Ansible-2.21.7-orange.svg)](https://ansible.com/)
 
 DIB7 is an automated pipeline for building and deploying virtual machine disk
 images across multiple cloud platforms using Ansible and diskimage-builder (DIB).
@@ -116,15 +116,15 @@ hand-off.
 
 1. **Python Environment**
 
-   The pinned ansible-core 2.18 supports Python 3.11 through 3.13 on the
-   control node. Ubuntu 26.04's default Python 3.14 is outside that range; use
-   an installed Python 3.13 interpreter there and substitute `python3.13` for
-   `python3` in the venv creation command below.
+   The control node can run Ubuntu 24.04 or 26.04 with its default `python3`
+   (3.12 or 3.14). The pinned ansible-core 2.21 supports Python 3.12 through
+   3.14. After upgrading Ubuntu, recreate `~/.dib7`: packages installed for the
+   old Python version are not visible to the new one.
 
    ```bash
    sudo apt update
    sudo apt install -y python3 python3-venv python3-pip git
-   python3 --version   # must report 3.11, 3.12, or 3.13
+   python3 --version   # must report 3.12, 3.13, or 3.14
    python3 -m venv ~/.dib7
    ~/.dib7/bin/python3 -m ensurepip --upgrade
    ```
@@ -188,7 +188,7 @@ hand-off.
    controller-side Python SDKs required by the AWS, GCP, and OpenStack
    playbooks. The Azure collection's SDKs are installed from that collection's
    own `requirements.txt`; see [doc/azure.md](doc/azure.md). The project is
-   validated with ansible-core 2.18.18. Keep the collection versions in
+   validated with ansible-core 2.21.7. Keep the collection versions in
    `requirements.yml` aligned with that core version — `amazon.aws` 11.x in
    particular requires ansible-core 2.17 or newer.
 
