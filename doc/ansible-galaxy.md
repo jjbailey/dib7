@@ -1,17 +1,21 @@
-# Ansible Galaxy Collection List
+# Ansible Collection List
 
 The authoritative versions live in `requirements.yml`, pinned against
-ansible-core 2.18.18. To install the pinned set in one step:
+ansible-core 2.21.7. To install the pinned set in one step:
 
 ```bash
-~/.dib7/bin/ansible-galaxy collection install -r requirements.yml
+~/.dib7/bin/ansible-galaxy collection install --no-deps -r requirements.yml
 ```
 
-The per-collection commands below install the latest available version
-instead, which may not match the pins. Use them for ad hoc checks.
+The `ansible-galaxy` command is only the installer here. The collections come
+from their Git repositories at pinned commits, not from the Ansible Galaxy
+site, whose servers were breached in December 2026. Keep `--no-deps`, so that
+nothing is looked up there, and do not install collections by bare name, such
+as `amazon.aws`: that downloads from Galaxy. `requirements.yml` explains how to
+update a pin. Add `--force` to reinstall a version that is already present.
 
 Each collection declares a floor in its `meta/runtime.yml`. Against
-ansible-core 2.18.18 the pinned set stands at:
+ansible-core 2.21.7 the pinned set stands at:
 
 | Collection           | Pinned | `requires_ansible` | Status |
 | -------------------- | ------ | ------------------ | ------ |
@@ -32,7 +36,7 @@ grep -m1 requires_ansible \
 `community.general` (12.6.4) and `community.vmware` (5.10.0) are installed but
 are not listed in `requirements.yml` and are not referenced by any playbook —
 the vSphere workflows shell out to PowerShell helpers instead. Both declare
-`requires_ansible: >=2.17.0`, so both are satisfiable on ansible-core 2.18.18
+`requires_ansible: >=2.17.0`, so both are satisfiable on ansible-core 2.21.7
 if a playbook ever starts using them.
 
 ---
@@ -56,48 +60,30 @@ Azure CLI.
 
 ## AWS
 
-### 1. Verify AWS Collections
+Verify AWS Collections:
 
 ```bash
 ~/.dib7/bin/ansible-galaxy collection list | grep aws
-```
-
-### 2. Install AWS Collections
-
-```bash
-~/.dib7/bin/ansible-galaxy collection install amazon.aws [--force]
 ```
 
 ---
 
 ## GCP
 
-### 1. Verify GCP Collections
+Verify GCP Collections:
 
 ```bash
 ~/.dib7/bin/ansible-galaxy collection list | grep google
-```
-
-### 2. Install GCP Collections
-
-```bash
-~/.dib7/bin/ansible-galaxy collection install google.cloud [--force]
 ```
 
 ---
 
 ## OpenStack
 
-### 1. Verify OpenStack Collections
+Verify OpenStack Collections:
 
 ```bash
 ~/.dib7/bin/ansible-galaxy collection list | grep openstack
-```
-
-### 2. Install OpenStack Collections
-
-```bash
-~/.dib7/bin/ansible-galaxy collection install openstack.cloud [--force]
 ```
 
 ---
@@ -105,5 +91,5 @@ Azure CLI.
 ## VMware
 
 The current vSphere playbooks shell out to local PowerShell helper scripts and
-do not use Ansible VMware collections, so no additional Galaxy collections are
+do not use Ansible VMware collections, so no additional collections are
 required for those workflows.

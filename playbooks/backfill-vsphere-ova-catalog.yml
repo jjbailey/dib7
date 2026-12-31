@@ -35,11 +35,11 @@
     - name: Include common setup tasks
       ansible.builtin.include_tasks: common-setup.yml
 
-    - name: Resolve the selected vCenter from the vault
-      ansible.builtin.include_tasks: tasks/select-vcenter.yml
-
     - name: Backfill the catalog for one image
       block:
+        - name: Resolve the selected vCenter from the vault
+          ansible.builtin.include_tasks: tasks/select-vcenter.yml
+
         # The .ova.imported marker is written by either vSphere OVA import helper
         # once the content library item exists. No marker means the OVA never
         # reached the library, and publishing a catalog entry for it would point

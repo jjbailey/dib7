@@ -4,11 +4,10 @@
 
 """Every tool finds its data under ARTIFACT_ROOT the same way.
 
-A directory's own variable wins. Otherwise the ARTIFACT_ROOT location is used
-when it exists, then the pre-ARTIFACT_ROOT location when that exists, and the
-ARTIFACT_ROOT location again when neither does. ARTIFACT_ROOT defaults to
-/work/dib7. The playbooks (group_vars/all/main.yml), the bin/ Python tools,
-and bin/edit-vault.sh must agree.
+Build outputs use DIB7_BUILD_DIR when set, else ARTIFACT_ROOT/builds. Vault and
+catalog paths can fall back to existing repository data. ARTIFACT_ROOT
+defaults to /work/dib7. The playbooks (group_vars/all/main.yml), the bin/
+Python tools, and bin/edit-vault.sh must agree on paths they share.
 """
 
 import json
@@ -29,7 +28,6 @@ sys.path.insert(0, str(ROOT / "bin"))
 
 import reconcile_catalog_common as common  # noqa: E402
 
-LEGACY_BUILD_DIR = Path("/work/dib-builds")
 OVERRIDES = {"DIB7_VAULT_DIR": "/elsewhere/vaults",
              "DIB7_CATALOG_DIR": "/elsewhere/catalogs",
              "DIB7_BUILD_DIR": "/elsewhere/builds"}
@@ -46,13 +44,12 @@ def python_paths(env):
                 "image_catalog_path": common.default_catalog_path()}
 
 def legacy_expected(root):
-    """What an empty artifact root falls back to on this checkout."""
+    """Vault/catalog paths selected when the artifact root is empty."""
     vaults = ROOT / "vaults"
     catalog = ROOT / "catalogs/image-catalog.json"
     return {"vault_dir": vaults if any(path.is_file() for path in vaults.glob("*.yml")) else root / "vaults",
             "image_catalog_path": catalog if catalog.is_file()
-            else root / "catalogs/image-catalog.json",
-            "build_dir": LEGACY_BUILD_DIR if LEGACY_BUILD_DIR.is_dir() else root / "builds"}
+            else root / "catalogs/image-catalog.json"}
 
 class PythonPathTests(unittest.TestCase):
     def setUp(self):
@@ -72,7 +69,6 @@ class PythonPathTests(unittest.TestCase):
 
     def test_missing_artifact_root_locations_fall_back(self):
         expected = legacy_expected(self.root)
-        expected.pop("build_dir")
         self.assertEqual(python_paths({"ARTIFACT_ROOT": str(self.root)}), expected)
 
     def test_catalog_falls_back_per_file(self):
@@ -147,9 +143,8 @@ class PlaybookPathTests(unittest.TestCase):
         populate(self.root)
         self.assert_matches_python({"ARTIFACT_ROOT": str(self.root)}, self.root / "builds")
 
-    def test_fallback_matches_python_tools(self):
-        self.assert_matches_python({"ARTIFACT_ROOT": str(self.root)},
-                                   legacy_expected(self.root)["build_dir"])
+    def test_build_dir_defaults_under_artifact_root(self):
+        self.assert_matches_python({"ARTIFACT_ROOT": str(self.root)}, self.root / "builds")
 
     def test_legacy_placeholder_does_not_select_checkout_for_new_vaults(self):
         checkout = self.tmp / "checkout"

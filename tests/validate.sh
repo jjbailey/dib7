@@ -13,6 +13,9 @@ cd "$repo_dir"
 # CLAUDE.md mandates the patched venv at ~/.dib7/bin/ansible-playbook, not
 # whatever ansible-playbook happens to be first on PATH.
 venv_bin="${DIB7_VENV_BIN:-$HOME/.dib7/bin}"
+while [[ $venv_bin == */ ]] ; do
+    venv_bin="${venv_bin%/}"
+done
 ansible_playbook="$venv_bin/ansible-playbook"
 python_bin="$venv_bin/python3"
 
@@ -32,17 +35,29 @@ if [ -x "$ansible_playbook" ] && [ -x "$python_bin" ] &&
 else
     fail "missing venv entry point(s) under $venv_bin"
 fi
+if bin/check-build-host.sh --venv; then
+    echo "  ok   venv Python and pinned versions"
+else
+    fail "$venv_root cannot be used as it is"
+fi
 
 echo "== collection versions =="
 ansible_galaxy="$venv_bin/ansible-galaxy"
 if "$python_bin" - "$ansible_galaxy" << 'PYTHON'
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 import yaml
 
-requirements = yaml.safe_load(Path("requirements.yml").read_text())
+# Each pin is a commit; the comment after it gives the collection and version.
+text = Path("requirements.yml").read_text(encoding="utf-8")
+entries = yaml.safe_load(text)["collections"]
+pins = re.findall(r"^    version: [0-9a-f]{40} # (\S+) (\S+)$", text, flags=re.MULTILINE)
+if len(pins) != len(entries) or any(entry.get("type") != "git" for entry in entries):
+    raise SystemExit("requirements.yml: every collection needs type: git and "
+                     "'version: <40-digit commit> # <collection> <version>'")
 installed = json.loads(subprocess.check_output(
     [sys.argv[1], "collection", "list", "--format", "json"],
     text=True,
@@ -53,9 +68,7 @@ for location in installed.values():
     for name, metadata in location.items():
         versions[name] = metadata.get("version")
 missing = []
-for requirement in requirements.get("collections", []):
-    name = requirement["name"]
-    expected = str(requirement["version"])
+for name, expected in pins:
     actual = versions.get(name)
     if actual != expected:
         missing.append(f"{name}: expected {expected}, found {actual or 'missing'}")
@@ -353,7 +366,8 @@ fi
 echo "== ansible lint =="
 if [ ! -x "$venv_bin/ansible-lint" ] ; then
     fail "ansible-lint is missing; install requirements-dev.txt in $venv_root"
-elif PATH="$venv_bin:$PATH" "$venv_bin/ansible-lint" playbooks/ ; then
+# --offline: otherwise ansible-lint downloads the collections again itself.
+elif PATH="$venv_bin:$PATH" "$venv_bin/ansible-lint" --offline playbooks/ ; then
     echo "  ok   ansible-lint"
 else
     fail "ansible-lint reported violations"

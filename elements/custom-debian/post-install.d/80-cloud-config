@@ -1,0 +1,37 @@
+#!/bin/bash
+# 80-cloud-config
+# vim: set tabstop=4 shiftwidth=4 expandtab:
+
+[ ${DIB_DEBUG_TRACE:-0} -gt 0 ] && set -x
+set -eu
+set -o pipefail
+
+# cloud-init schema --system
+
+IMAGE_HOSTNAME="$(basename "${IMAGE_NAME:-image}")"
+
+# Off by default; see finalise.d/10-sshd.
+SSH_PWAUTH=false
+[ "${DIB7_SSH_PASSWORD_AUTH:-0}" = 1 ] && SSH_PWAUTH=true
+
+mkdir -p /etc/cloud/cloud.cfg.d
+
+# openssh-server generates host keys inside the chroot, so they are baked into
+# the image. ssh_deletekeys makes cloud-init replace them on each instance's
+# first boot; otherwise every VM from one image shares the same host keys.
+
+cat > /etc/cloud/cloud.cfg.d/80-cloud-config.cfg << EOF
+#cloud-config
+disable_root: false
+ssh_pwauth:   ${SSH_PWAUTH}
+ssh_deletekeys:   true
+ssh_genkeytypes:  [rsa, ecdsa, ed25519]
+syslog_fix_perms: ~
+disable_vmware_customization: true
+fqdn: ${IMAGE_HOSTNAME}.localdomain
+hostname: ${IMAGE_HOSTNAME}
+manage_etc_hosts:  true
+preserve_hostname: false
+EOF
+
+exit 0

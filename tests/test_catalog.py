@@ -341,6 +341,15 @@ class AzureCredentialTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "could not decrypt"):
             self.credential()
 
+    def test_hung_decryption_is_reported(self):
+        binary = self.root / "ansible-vault"
+        binary.write_text("#!/bin/sh\nexec sleep 30\n")
+        binary.chmod(0o755)
+        with patch.object(sys.modules["reconcile_catalog_common"], "VAULT_TIMEOUT_SECONDS", 0.2):
+            with self.assertRaisesRegex(ValueError, "timed out") as raised:
+                self.credential()
+        self.assertIsNone(raised.exception.__cause__)
+
 class VaultCredentialOrderTests(unittest.TestCase):
     """Flag, then exported variables, then the vault, then cached logins."""
 
@@ -446,6 +455,16 @@ class VaultCredentialOrderTests(unittest.TestCase):
                           return_value="legacy") as info:
             self.assertEqual(reconcile_gcp.gcp_credentials("lab", self.vault), ("legacy", "lab"))
         self.assertEqual(info.call_args.args[0]["client_email"], "legacy@example.com")
+
+    def test_gcp_artifact_id_rejects_invalid_image_names(self):
+        reconcile_gcp = load_script("reconcile-catalog-gcp.py", "reconcile_gcp_artifact_test")
+        valid = "https://www.googleapis.com/compute/v1/projects/lab/global/images/ubuntu-2604-base"
+        self.assertEqual(reconcile_gcp.validate_artifact_id(valid, "lab"), valid)
+        for bad_name in ("..", ".", "bad%2fname", "UpperCase", "trailing-", "1leading"):
+            with self.subTest(bad_name=bad_name):
+                url = f"https://www.googleapis.com/compute/v1/projects/lab/global/images/{bad_name}"
+                with self.assertRaisesRegex(ValueError, "canonical image self-link"):
+                    reconcile_gcp.validate_artifact_id(url, "lab")
 
     # OpenStack
     OPENSTACK = {"openstack_projects": {"9999": {

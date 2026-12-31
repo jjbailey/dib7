@@ -21,6 +21,36 @@
     # import-ova-vsphere-template.yml and recreate-vsphere-template.yml.
     - name: Build the image
       block:
+        # The bootstrap passwords are public, and only this hook turns them off
+        # for SSH. DIB silently skips a hook that is not executable. This runs
+        # before the stamps go, so a refusal leaves the previous build usable.
+        - name: Look for the hook that turns off SSH password logins
+          ansible.builtin.stat:
+            path: "{{ item.0 }}/{{ item.1 }}/finalise.d/10-sshd"
+          loop: "{{ elements_path.split(':') | product(elements_custom.split()) | list }}"
+          register: sshd_hooks
+          when: not (image_ssh_password_auth | bool)
+
+        - name: Check that SSH password logins will be turned off
+          ansible.builtin.assert:
+            that: sshd_hooks.results | selectattr('stat.executable', 'defined') | selectattr('stat.executable') | list | length > 0
+            fail_msg: >-
+              image_ssh_password_auth is false, but {{ elements_custom }} has no
+              executable finalise.d/10-sshd hook, so the image could accept the
+              public bootstrap passwords over SSH. Restore the hook, or set
+              image_ssh_password_auth=true for an image that stays on a private
+              network.
+            quiet: true
+          when: not (image_ssh_password_auth | bool)
+
+        # Also before the stamps go, for the same reason.
+        - name: Check that this machine can build images
+          ansible.builtin.command:
+            argv: [bash, "{{ playbook_dir }}/../bin/check-build-host.sh"]
+          environment:
+            DIB7_VENV_BIN: "{{ venv_bin }}"
+          changed_when: false
+
         # The stamps go first and are removed unconditionally, before anything
         # that can fail: from here until the build succeeds there is no
         # artifact any later stage should touch, and dropping the convert stamp
@@ -37,7 +67,7 @@
           ansible.builtin.script: "{{ playbook_dir }}/../bin/cleanup-dib-build.sh"
           environment:
             DIB_BUILD_DIR: "{{ build_dir }}"
-            DIB_TMP_DIR: "{{ (ansible_env.TMPDIR | default('/tmp')) ~ '/dib_' }}"
+            DIB_TMP_DIR: "{{ (ansible_facts['env']['TMPDIR'] | default('/tmp')) ~ '/dib_' }}"
             DIB_VG_NAME: "{{ dib_vg_name | default('vg1') }}"
           become: true
           changed_when: false
@@ -69,12 +99,15 @@
               --logfile {{ build_dir }}/{{ image_name }}.log
               {{ elements_base }} {{ elements_custom }}
           environment:
-            PATH: "{{ path }}"
+            # DIB calls `sudo -E` for commands inside the target chroot.
+            # Ubuntu's sudo-rs ignores bare -E, so use the repo wrapper first.
+            PATH: "{{ playbook_dir }}/../libexec/dib-build:{{ path }}"
             ELEMENTS_PATH: "{{ elements_path }}"
             DIB_RELEASE: "{{ dib_release }}"
             DIB_BLOCK_DEVICE: "{{ dib_block_device }}"
             DIB_BLOCK_DEVICE_CONFIG: "{{ dib_block_device_config }}"
             DIB_OPENSSH_SERVER_HARDENING: "{{ dib_openssh_server_hardening }}"
+            DIB7_SSH_PASSWORD_AUTH: "{{ '1' if image_ssh_password_auth | bool else '0' }}"
             DIB_BOOTLOADER_DEFAULT_CMDLINE: "{{ dib_bootloader_default_cmdline }}"
             DPKG_OPTS: "{{ dpkg_opts }}"
             DEBIAN_FRONTEND: "{{ debian_frontend }}"

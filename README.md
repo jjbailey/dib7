@@ -1,7 +1,7 @@
 # DIB7 - Disk Image Builder
 
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![Ansible](https://img.shields.io/badge/Ansible-2.18.18-orange.svg)](https://ansible.com/)
+[![Ansible](https://img.shields.io/badge/Ansible-2.21.7-orange.svg)](https://ansible.com/)
 
 DIB7 is an automated pipeline for building and deploying virtual machine disk
 images across multiple cloud platforms using Ansible and diskimage-builder (DIB).
@@ -116,25 +116,36 @@ hand-off.
 
 1. **Python Environment**
 
-   ansible-core 2.18 requires Python 3.11 or newer on the control node.
+   The control node can run Ubuntu 24.04 or 26.04 with its default `python3`
+   (3.12 or 3.14). The pinned ansible-core 2.21 supports Python 3.12 through
+   3.14. After upgrading Ubuntu, recreate `~/.dib7`: packages installed for the
+   old Python version are not visible to the new one.
 
    ```bash
    sudo apt update
    sudo apt install -y python3 python3-venv python3-pip git
-   python3 --version   # must report 3.11 or newer
+   python3 --version   # must report 3.12, 3.13, or 3.14
    python3 -m venv ~/.dib7
+   ~/.dib7/bin/python3 -m ensurepip --upgrade
    ```
 
    `~/.dib7` is the single virtualenv for the whole project — every distro
    builds from it. See
    [doc/python3-virtualenv.md](doc/python3-virtualenv.md).
 
-2. **Python and Ansible Galaxy Dependencies**
+2. **diskimage-builder, Python, and Ansible Collection Dependencies**
 
    ```bash
    ~/.dib7/bin/python3 -m pip install -r requirements.txt
-   ~/.dib7/bin/ansible-galaxy collection install -r requirements.yml
+   ~/.dib7/bin/ansible-galaxy collection install --no-deps -r requirements.yml
    ```
+
+   The `ensurepip` command bootstraps pip in the venv. The `pip install`
+   command installs `diskimage-builder` itself, including `disk-image-create`,
+   into `~/.dib7`. Its version is pinned in `requirements.txt`; no separate
+   DIB install command is needed. If an existing venv reports
+   `No module named pip`, install the venv support package matching the Python
+   used to create it, then run the `ensurepip` command above.
 
    Install via `~/.dib7/bin/python3 -m pip` rather than `~/.dib7/bin/pip` — the
    interpreter path is what activates the venv and sets the shebangs on the
@@ -173,69 +184,69 @@ hand-off.
    `diskimage-builder` unless the installed element has gained the upstream
    fix.
 
-   `requirements.txt` includes `diskimage-builder`, `ansible-core`, `PyYAML`,
-   and the controller-side Python SDKs required by the AWS, GCP, and
-   OpenStack playbooks. The Azure collection's SDKs are installed from that
-   collection's own `requirements.txt`; see [doc/azure.md](doc/azure.md). The
-   project is validated with ansible-core 2.18.18.
-   Keep the collection versions in `requirements.yml` aligned with that core
-   version — `amazon.aws` 11.x in particular requires ansible-core 2.17 or
-   newer.
+   `requirements.txt` also pins `ansible-core`, `PyYAML`, and the
+   controller-side Python SDKs required by the AWS, GCP, and OpenStack
+   playbooks. The Azure collection's SDKs are installed from that collection's
+   own `requirements.txt`; see [doc/azure.md](doc/azure.md). The project is
+   validated with ansible-core 2.21.7. Keep the collection versions in
+   `requirements.yml` aligned with that core version — `amazon.aws` 11.x in
+   particular requires ansible-core 2.17 or newer.
 
 3. **System Dependencies**
 
    ```bash
    sudo apt install -y qemu-utils kpartx debootstrap parted dosfstools \
-       gdisk squashfs-tools libguestfs-tools lvm2
+       gdisk squashfs-tools libguestfs-tools lvm2 curl unzip
    ```
 
-   `ovftool` (tested with 5.1.0), PowerShell with PowerCLI, and the Google
-   Cloud CLI (`gcloud`) are installed separately for existing workflows. The
-   Azure import needs only `qemu-img` (from `qemu-utils`); the Azure CLI
-   (`az`) is optional and is useful for inspecting results. See
-   [doc/azure.md](doc/azure.md).
+   Ubuntu 25.10 and later use sudo-rs by default, which ignores DIB's bare
+   `sudo -E`. The build playbook adds a project-local wrapper for DIB that
+   passes exported variables with `--preserve-env`, except `PATH` and the
+   login name, which stay root's; no system sudo changes are needed.
+
+   `ovftool` is installed separately; see
+   [doc/ovftool.md](doc/ovftool.md) for the tested 5.1.0 Linux installation.
+   PowerShell with PowerCLI and the Google Cloud CLI (`gcloud`) are installed
+   separately for existing workflows. The Azure import needs only `qemu-img`
+   (from `qemu-utils`); the Azure CLI (`az`) is optional and is useful for
+   inspecting results. See [doc/azure.md](doc/azure.md).
 
 ### Artifact Root
 
 `ARTIFACT_ROOT` (default `/work/dib7`) is the root of the data DIB7 keeps on
 the control host. Each kind of data has its own subdirectory:
 
-| Subdirectory | Holds                       | Own variable       | Used before        |
-| ------------ | --------------------------- | ------------------ | ------------------ |
-| `builds`     | QCOW2, OVA, logs, stamps    | `DIB7_BUILD_DIR`   | `/work/dib-builds` |
-| `vaults`     | encrypted credential vaults | `DIB7_VAULT_DIR`   | repo `vaults/`     |
-| `catalogs`   | the published image catalog | `DIB7_CATALOG_DIR` | repo `catalogs/`   |
+| Subdirectory | Holds                       | Override variable  | Default location          |
+| ------------ | --------------------------- | ------------------ | ------------------------- |
+| `builds`     | QCOW2, OVA, logs, stamps    | `DIB7_BUILD_DIR`   | `$ARTIFACT_ROOT/builds`   |
+| `vaults`     | encrypted credential vaults | `DIB7_VAULT_DIR`   | `$ARTIFACT_ROOT/vaults`   |
+| `catalogs`   | the published image catalog | `DIB7_CATALOG_DIR` | `$ARTIFACT_ROOT/catalogs` |
 
-The playbooks, the `bin/` Python tools, and the `*-vault.sh` helpers resolve
-each directory the same way:
-
-1. The directory's own variable, when it is set.
-2. The `ARTIFACT_ROOT` location, when it exists.
-3. The location used before `ARTIFACT_ROOT`, when it exists.
-4. Otherwise the `ARTIFACT_ROOT` location, so a fresh install starts there.
-
-The builds and preferred vaults checks look for the directory. Legacy
-`vaults/` must contain a `.yml` file. The catalog check looks for
+Build outputs use `DIB7_BUILD_DIR` when set and otherwise always go under
+`$ARTIFACT_ROOT/builds`. The vault and catalog resolvers use their own
+environment overrides, then prefer `$ARTIFACT_ROOT` when the vault directory
+or catalog file exists. If not, they keep using existing repository data: the
+vault directory must contain a `.yml` file, and the catalog check looks for
 `image-catalog.json` itself.
 
-An existing checkout keeps working where it is until you move each directory.
-Moving one is the whole migration, and you can move them one at a time:
+To move repository vaults and catalog data under `ARTIFACT_ROOT`, copy them
+once and then use the new copies:
 
 ```bash
 export ARTIFACT_ROOT=/work/dib7        # absolute; omit to use the default
 install -d -m 0700 "$ARTIFACT_ROOT/vaults" "$ARTIFACT_ROOT/catalogs"
 cp -p vaults/*.yml "$ARTIFACT_ROOT/vaults/"
 cp -p catalogs/image-catalog.json "$ARTIFACT_ROOT/catalogs/"
-mv /work/dib-builds "$ARTIFACT_ROOT/builds"
 ```
 
-Once the new directory exists, the old copy is ignored. Remove it, or keep it
-as a backup, but do not keep editing it. The schema,
-`schema/image-catalog.schema.json`, stays in the repo.
+Once the new vault or catalog exists, its repository copy is no longer used.
+Remove that copy or keep it as a backup, but do not keep editing it. The schema,
+`schema/image-catalog.schema.json`, stays in the repo. To use an existing build
+directory elsewhere, set `DIB7_BUILD_DIR` explicitly.
 
-To move all three directories for one playbook run only, pass
-`-e artifact_root=/path`. The `bin/` tools do not see that setting, so to
-move the directories for everything, export `ARTIFACT_ROOT` instead.
+To point a single playbook run at a different artifact root, pass
+`-e artifact_root=/path`. The `bin/` tools do not see that setting; export
+`ARTIFACT_ROOT` for a setting shared with those tools.
 
 ### Basic Usage
 
@@ -347,6 +358,7 @@ dib7/
 │   ├── reconcile-catalog-openstack.py # Removes catalog images gone from OpenStack
 │   ├── reconcile-catalog-vsphere.py # Removes catalog objects gone from vSphere
 │   ├── reconcile_catalog_common.py # Shared catalog reconciliation logic
+│   ├── check-build-host.sh      # Checks the venv and system packages before a build
 │   ├── cleanup-dib-build.sh     # Removes leftovers from failed DIB builds
 │   ├── inspect-qcow2.sh         # Script for examining and modifying virtual machines
 │   └── *-vault.sh               # Vault management scripts
@@ -370,7 +382,7 @@ dib7/
 
 - `doc/adding-distros-and-releases.md` - how to add a new distro family or a
   new version of an existing distro
-- `doc/ansible-galaxy.md` - installing and verifying the Ansible Galaxy
+- `doc/ansible-galaxy.md` - installing and verifying the Ansible
   collections used by DIB7
 - `doc/aws-supported-images.md` - AWS VM Import/Export Linux distribution support
 - `doc/azure.md` - Azure managed-image import, its vault, collection, and reconciler
@@ -387,6 +399,7 @@ dib7/
 - `doc/playbooks-overview.md` - what each playbook does and when to run it
 - `doc/python3-virtualenv.md` - setting up the diskimage-builder Python
   virtual environment
+- `doc/ovftool.md` - downloading and installing the tested VMware OVF Tool
 - `doc/vaults.md` - vault file layout required by each playbook
 - [DIB7 contact sheet](doc/dib7-contact-sheet.png) - visual overview of the
   project and image pipeline
@@ -399,7 +412,7 @@ dib7/
 - `build-qcow2.yml`: Build base QCOW2 image.
   Dependencies: diskimage-builder.
 - `convert-qcow2-to-ova.yml`: Convert QCOW2 to OVA.
-  Dependencies: qemu-img and ovftool (tested with 5.1.0).
+  Dependencies: qemu-img and [ovftool](doc/ovftool.md) (tested with 5.1.0).
 - `import-ova-aws.yml`: Upload OVA to S3, import to AWS AMI.
   Dependencies: `amazon.aws` collection, S3, VM Import.
   For direct playbook calls, pass `-e aws_target_project=<target>`;
@@ -583,17 +596,22 @@ vsphere_template_name: "inventory-item-base.tmpl"
 
 ## Default Image Users
 
-Each custom element creates one bootstrap account for console or password-based
-SSH access: the distro's own name (`ubuntu`, `debian`, `fedora`, `rocky`), except
-CentOS Stream, which uses `cloud-user`. The temporary password is the account
-name in every case, `root`/`root` also works, and each account has passwordless
-sudo.
+Each custom element creates one bootstrap account for console access: the
+distro's own name (`ubuntu`, `debian`, `fedora`, `rocky`), except CentOS Stream,
+which uses `cloud-user`. The temporary password is the account name in every
+case, `root`/`root` also works, and each account has passwordless sudo.
+
+Images accept SSH keys only, so deployments must supply a public key. The
+element's `finalise.d/10-sshd` hook does this, and the build stops if the hook
+is missing or not executable. To allow the passwords over SSH too,
+including for root, build with `-e image_ssh_password_auth=true`. Do that only
+for images that stay on a private network. Images built before this option
+existed accept the passwords until they are rebuilt.
 
 These passwords are predictable on purpose as a bootstrap path for test images.
-They must be changed immediately after deployment, and password authentication
-must be disabled before an image is used outside a controlled test environment.
-The image build does not know whether its eventual target is test or production,
-so the deployment or configuration step owns that rotation.
+They must be changed immediately after deployment. The image build does not know
+whether its eventual target is test or production, so the deployment or
+configuration step owns that rotation.
 
 The password hashes use SHA-512; this improves storage resistance but does not
 make the bootstrap passwords secret or suitable for long-term use.
@@ -726,8 +744,8 @@ executed by the local suite.
      first if you need to keep the existing image
 
 4. **Ansible Collection Issues**
-   - Update collections: `~/.dib7/bin/ansible-galaxy collection install --force`
-     `<collection>`
+   - Reinstall the pinned collections:
+     `~/.dib7/bin/ansible-galaxy collection install --force --no-deps -r requirements.yml`
    - Check collection compatibility with Ansible version
 
 ### Debug Mode

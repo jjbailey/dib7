@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,12 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV_BIN = Path(os.environ.get('DIB7_VENV_BIN', Path.home() / '.dib7/bin'))
+
+def unwrap_pwsh_error(text):
+    """Undo PowerShell's error layout: ANSI color, '|' gutters, line wrapping."""
+    text = re.sub(r'\x1b\[[0-9;]*m', '', text)
+    text = re.sub(r'^\s*\|', ' ', text, flags=re.MULTILINE)
+    return ' '.join(text.split())
 
 def tasks_file(name):
     return yaml.safe_load((ROOT / 'playbooks' / name).read_text())
@@ -422,6 +429,61 @@ else:
         self.assertEqual((self.directory / 'test-base.converted').read_text(), '1790000000\n')
         self.assertFalse((self.directory / '.test-base.vmdk.partial').exists())
 
+    def test_build_refuses_a_missing_or_disabled_sshd_hook(self):
+        tasks = tasks_file('build-qcow2.yml')[0]['tasks'][1]['block'][:2]
+        self.assertIn('10-sshd', tasks[0]['ansible.builtin.stat']['path'])
+        hook = self.directory / 'elements/custom-test/finalise.d/10-sshd'
+        variables = {'elements_path': f"{self.directory}/other:{self.directory}/elements",
+                     'elements_custom': 'custom-test', 'image_ssh_password_auth': False}
+        for mode, password_auth, allowed in [
+            (None, False, False), (None, True, True), (0o644, False, False), (0o755, False, True),
+        ]:
+            with self.subTest(mode=mode, password_auth=password_auth):
+                if mode is not None:
+                    hook.parent.mkdir(parents=True, exist_ok=True)
+                    hook.touch()
+                    hook.chmod(mode)
+                result = self.run_tasks(tasks, {**variables, 'image_ssh_password_auth': password_auth})
+                if allowed:
+                    self.assert_success(result)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('finalise.d/10-sshd', result.stdout)
+
+@unittest.skipUnless((VENV_BIN / 'ansible').is_file(), 'requires project Ansible venv')
+class ModuleInterpreterTests(unittest.TestCase):
+    def test_modules_run_with_the_venv_python(self):
+        """The cloud modules need SDKs that only the venv is sure to have."""
+        result = subprocess.run(
+            [str(VENV_BIN / 'ansible'), '-i', 'hosts.yml', 'ubuntu24045',
+             '-m', 'ansible.builtin.setup', '-a', 'gather_subset=!all,!min,python'],
+            cwd=ROOT, text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, rf'"?executable"?: "?{re.escape(str(VENV_BIN))}/python')
+
+class SudoWrapperTests(unittest.TestCase):
+    def run_wrapper(self, *arguments):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / 'sudo'
+            fake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+            fake.chmod(0o755)
+            script = (ROOT / 'libexec/dib-build/sudo').read_text().replace('/usr/bin/sudo', str(fake))
+            env = {'PATH': '/usr/bin:/bin', 'USER': 'builder', 'LOGNAME': 'builder', 'MAIL': '/m',
+                   'SUDO_USER': 'x', 'DIB_RELEASE': 'noble', 'TMP_MOUNT_PATH': '/mnt'}
+            result = subprocess.run(['bash', '-c', script, 'sudo', *arguments], env=env, text=True,
+                                    capture_output=True, timeout=30, check=True)
+        return result.stdout.splitlines()
+
+    def test_build_variables_pass_but_the_caller_identity_and_path_do_not(self):
+        preserved, *command = self.run_wrapper('-E', 'chroot', '/mnt', 'a b')
+        names = set(preserved.removeprefix('--preserve-env=').split(','))
+        self.assertLessEqual({'DIB_RELEASE', 'TMP_MOUNT_PATH'}, names)
+        self.assertTrue(names.isdisjoint({'USER', 'LOGNAME', 'MAIL', 'PATH', 'SUDO_USER'}), names)
+        self.assertEqual(command, ['chroot', '/mnt', 'a b'])
+
+    def test_other_calls_pass_through(self):
+        self.assertEqual(self.run_wrapper('-n', 'true'), ['-n', 'true'])
+
 class PackageHookRegressionTests(unittest.TestCase):
     def test_required_packages_fail_build_and_optional_failures_do_not(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -485,6 +547,151 @@ fi
                                         capture_output=True, timeout=30)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn('required package not installed: chrony', result.stderr)
+
+class SshPasswordAuthTests(unittest.TestCase):
+    """The bootstrap passwords are public, so images must refuse them over SSH."""
+
+    DISTROS = ('centos', 'debian', 'fedora', 'rocky', 'ubuntu')
+    HOOKS = ('post-install.d/80-cloud-config', 'finalise.d/10-sshd')
+
+    def run_hooks(self, distro, root, value):
+        """Run the real hooks with /etc redirected into a scratch directory."""
+        env = {key: item for key, item in os.environ.items() if key != 'DIB7_SSH_PASSWORD_AUTH'}
+        if value is not None:
+            env['DIB7_SSH_PASSWORD_AUTH'] = value
+        for name in self.HOOKS:
+            script = (ROOT / 'elements' / f'custom-{distro}' / name).read_text()
+            # Only the Ubuntu hook goes on to enable units; that needs a chroot.
+            script = script.split('# Sat Jun ')[0].replace('/etc/', f'{root}/etc/')
+            result = subprocess.run(['bash', '-c', script], env=env, text=True,
+                                    capture_output=True, timeout=30)
+            if result.returncode:
+                break
+        return result
+
+    def scratch(self, tmp, include=True):
+        root = Path(tmp)
+        (root / 'etc/ssh/sshd_config.d').mkdir(parents=True)
+        lines = [f'Include {root}/etc/ssh/sshd_config.d/*.conf'] if include else []
+        lines += ['#PermitRootLogin prohibit-password', 'UsePAM yes']
+        (root / 'etc/ssh/sshd_config').write_text('\n'.join(lines) + '\n')
+        return root
+
+    def effective(self, root):
+        sshd = shutil.which('sshd', path=f"{os.environ['PATH']}:/usr/sbin")
+        if not sshd or not shutil.which('ssh-keygen'):
+            self.skipTest('requires sshd and ssh-keygen')
+        key = root / 'hostkey'
+        if not key.exists():
+            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)], check=True)
+        result = subprocess.run([sshd, '-T', '-f', str(root / 'etc/ssh/sshd_config'), '-h', str(key)],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        settings = dict(line.split(' ', 1) for line in result.stdout.splitlines() if ' ' in line)
+        # Older OpenSSH releases print this value under its former name.
+        if settings.get('permitrootlogin') == 'without-password':
+            settings['permitrootlogin'] = 'prohibit-password'
+        return settings
+
+    def test_ssh_passwords_are_off_unless_requested(self):
+        for distro in self.DISTROS:
+            for value, allowed in [(None, False), ('0', False), ('1', True)]:
+                with self.subTest(distro=distro, value=value), tempfile.TemporaryDirectory() as tmp:
+                    root = self.scratch(tmp)
+                    result = self.run_hooks(distro, root, value)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    cloud = yaml.safe_load(
+                        (root / 'etc/cloud/cloud.cfg.d/80-cloud-config.cfg').read_text())
+                    self.assertIs(cloud['ssh_pwauth'], allowed)
+                    sshd = self.effective(root)
+                    self.assertEqual(sshd['passwordauthentication'], 'yes' if allowed else 'no')
+                    self.assertEqual(sshd['permitrootlogin'],
+                                     'yes' if allowed else 'prohibit-password')
+                    if not allowed:
+                        self.assertEqual(sshd['kbdinteractiveauthentication'], 'no')
+
+    def test_user_data_can_enable_passwords_but_not_for_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.scratch(tmp)
+            self.assertEqual(self.run_hooks('ubuntu', root, '0').returncode, 0)
+            (root / 'etc/ssh/sshd_config.d/50-cloud-init.conf').write_text('PasswordAuthentication yes\n')
+            sshd = self.effective(root)
+            self.assertEqual(sshd['passwordauthentication'], 'yes')
+            self.assertEqual(sshd['permitrootlogin'], 'prohibit-password')
+
+    def test_build_fails_when_sshd_would_ignore_the_setting(self):
+        for distro in self.DISTROS:
+            with self.subTest(distro=distro), tempfile.TemporaryDirectory() as tmp:
+                result = self.run_hooks(distro, self.scratch(tmp, include=False), '0')
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('does not include sshd_config.d', result.stderr)
+
+class BuildHostCheckTests(unittest.TestCase):
+    TOOLS = ('qemu-img', 'kpartx', 'debootstrap', 'parted', 'mkfs.vfat', 'sgdisk',
+             'mksquashfs', 'guestfish', 'lvcreate')
+
+    def check(self, *options, created=None, core=None, absent=(), trailing_slash=False):
+        """Run the check against a stand-in venv, with only stand-in tools on the path."""
+        pins = dict(re.findall(r'^([\w.-]+)==(\S+)', (ROOT / 'requirements.txt').read_text(), re.MULTILINE))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            venv, tools = root / 'venv', root / 'tools'
+            (venv / 'bin').mkdir(parents=True)
+            tools.mkdir()
+            packages = venv / 'packages'
+            for name, version in (('ansible-core', core or pins['ansible-core']),
+                                  ('diskimage-builder', pins['diskimage-builder'])):
+                info = packages / f'{name.replace("-", "_")}-{version}.dist-info'
+                info.mkdir(parents=True)
+                (info / 'METADATA').write_text(f'Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n')
+            (venv / 'pyvenv.cfg').write_text(
+                f'version = {created or "%d.%d" % sys.version_info[:2]}.1\n')
+            python = venv / 'bin/python3'
+            python.write_text(f'#!/bin/bash\nPYTHONPATH={packages} exec {sys.executable} -S "$@"\n')
+            python.chmod(0o755)
+            for name in set(self.TOOLS) - set(absent):
+                (tools / name).write_text('#!/bin/bash\n')
+                (tools / name).chmod(0o755)
+            for name in ('bash', 'dirname'):
+                (tools / name).symlink_to(shutil.which(name))
+            # Without this, tools installed on the test machine would be found.
+            script = (ROOT / 'bin/check-build-host.sh').read_text()
+            self.assertIn(':/usr/sbin:/sbin"', script)
+            (root / 'bin').mkdir()
+            copy_path = root / 'bin/check-build-host.sh'
+            copy_path.write_text(script.replace(':/usr/sbin:/sbin"', '"'))
+            shutil.copy(ROOT / 'requirements.txt', root)
+            venv_bin = f"{venv / 'bin'}/" if trailing_slash else str(venv / 'bin')
+            return subprocess.run(['bash', str(copy_path), *options], text=True, capture_output=True, timeout=30,
+                                  env={'PATH': str(tools), 'HOME': tmp, 'DIB7_VENV_BIN': venv_bin})
+
+    def test_a_ready_machine_passes_quietly(self):
+        result = self.check()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
+
+    def test_every_problem_is_reported_at_once(self):
+        result = self.check(created='3.9', absent=('kpartx', 'mkfs.vfat'))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('was created for Python 3.9', result.stderr)
+        self.assertIn('sudo apt install -y kpartx dosfstools\n', result.stderr)
+
+    def test_trailing_slash_in_venv_bin_still_checks_python_version(self):
+        result = self.check('--venv', created='3.9', trailing_slash=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('was created for Python 3.9', result.stderr)
+
+    def test_an_outdated_ansible_is_refused(self):
+        result = self.check(core='2.18.18')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('(found 2.18.18)', result.stderr)
+
+    def test_venv_option_skips_system_packages(self):
+        self.assertEqual(self.check('--venv', absent=self.TOOLS).returncode, 0)
+
+    def test_build_checks_before_it_removes_the_stamps(self):
+        names = [task['name'] for task in tasks_file('build-qcow2.yml')[0]['tasks'][1]['block']]
+        self.assertLess(names.index('Check that this machine can build images'),
+                        names.index("Remove the previous build's stamps"))
 
 class CleanupRegressionTests(unittest.TestCase):
     def test_volume_group_and_detach_require_owned_backing_files(self):
@@ -619,8 +826,13 @@ class VsphereRegressionTests(unittest.TestCase):
         digest = hashlib.sha1(self.ova.read_bytes()).hexdigest()
         result = self.run_helper('import-ova-vsphere.ps1', options=['-ExpectedOvaSha1', digest, '-DropNotes'])
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('did not keep SHA1', result.stdout + result.stderr)
+        self.assertIn('did not keep SHA1', unwrap_pwsh_error(result.stdout + result.stderr))
         self.assertFalse(self.marker.exists())
+
+    def test_wrapped_pwsh_errors_are_matched(self):
+        wrapped = ('\x1b[31;1m     | \x1b[31;1mOVA import: vCenter did not\x1b[0m\n'
+                   '\x1b[31;1m\x1b[36;1m     | \x1b[31;1mkeep SHA1\x1b[0m\n')
+        self.assertIn('did not keep SHA1', unwrap_pwsh_error(wrapped))
 
     def test_sha1_matches_anywhere_in_a_normalized_description(self):
         digest = hashlib.sha1(self.ova.read_bytes()).hexdigest()

@@ -1,5 +1,6 @@
-# ansible-core 2.18 requires Python 3.11+ on the control node.
-ansible-core==2.18.18
+# ansible-core 2.21 supports Python 3.12-3.14 on the control node, which covers
+# the default python3 of both Ubuntu 24.04 (3.12) and 26.04 (3.14). 2.22 drops 3.12.
+ansible-core==2.21.7
 diskimage-builder==3.44.0
 
 # Direct Python dependencies used by local repo scripts and validation.

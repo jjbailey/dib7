@@ -11,21 +11,29 @@ it has no effect on the other builds. See [fedora.md](fedora.md).
 All five inventory groups point at this one environment through `venv_bin` in
 `group_vars/all/main.yml`. See [group-vars-all.md](group-vars-all.md).
 
+Create `~/.dib7` on each machine that runs builds. Do not copy it from another
+machine: it only works with the Python version it was created for.
+
 ## 1. Install Required System Packages
 
-The pinned `ansible-core` (2.18.18) requires Python 3.11 or newer on the
-control node, so check the interpreter version before creating the venv.
+The control node can run Ubuntu 24.04 or 26.04 with its default `python3`
+(3.12 or 3.14). The pinned `ansible-core` (2.21.7) supports Python 3.12 through
+3.14, so check the interpreter version before creating the venv.
 
 ```bash
 sudo apt update
 sudo apt install -y python3 python3-venv python3-pip git
-python3 --version   # must report 3.11 or newer
+python3 --version   # must report 3.12, 3.13, or 3.14
 ```
+
+If using a Python interpreter other than Ubuntu's default, install that
+interpreter's matching `venv` support package before creating the environment.
 
 ## 2. Create the Virtual Environment
 
 ```bash
 python3 -m venv ~/.dib7
+~/.dib7/bin/python3 -m ensurepip --upgrade
 ```
 
 ## 3. Upgrade pip and Core Build Tools
@@ -45,11 +53,14 @@ Run these from the project root:
 This installs `diskimage-builder`, `ansible-core`, `PyYAML`, and the
 controller-side cloud SDKs used by the project playbooks.
 
-Then install the pinned Galaxy collections:
+Then install the pinned Ansible collections:
 
 ```bash
-~/.dib7/bin/ansible-galaxy collection install -r requirements.yml
+~/.dib7/bin/ansible-galaxy collection install --no-deps -r requirements.yml
 ```
+
+They come from Git, not from Ansible Galaxy; see
+[ansible-galaxy.md](ansible-galaxy.md).
 
 The Azure collection's SDK dependencies are kept in the collection's own
 `requirements.txt`, not in the repository's. Install them after the collection;
@@ -97,8 +108,24 @@ upstream fix.
 ## 6. Verify Installation
 
 ```bash
-~/.dib7/bin/ansible --version              # expect ansible-core 2.18.18
+~/.dib7/bin/ansible --version              # expect ansible-core 2.21.7
 ~/.dib7/bin/disk-image-create --version    # expect 3.44.0
+```
+
+If `disk-image-create` raises `ModuleNotFoundError` even though
+`~/.dib7/bin/python3 -m pip show diskimage-builder` finds the package, check
+that its launcher uses the venv interpreter:
+
+```bash
+head -n 1 ~/.dib7/bin/disk-image-create
+```
+
+The shebang should point to `~/.dib7/bin/python3`. If it points to a system
+interpreter, regenerate the launcher from the venv's Python:
+
+```bash
+~/.dib7/bin/python3 -m pip install --force-reinstall --no-deps \
+    diskimage-builder==3.44.0
 ```
 
 Confirm the venv resolves its own packages:
@@ -118,6 +145,13 @@ copy silently keeps running whatever the original resolved.
 ```bash
 sudo apt install -y qemu-utils kpartx debootstrap \
     parted dosfstools gdisk squashfs-tools libguestfs-tools lvm2
+```
+
+Check that the machine is ready. This prints nothing when it is, and otherwise
+lists what to fix. Every build runs the same check first.
+
+```bash
+bin/check-build-host.sh
 ```
 
 ## 8. Test a Simple Image Build
@@ -141,6 +175,14 @@ source ~/.dib7/bin/activate
 ```
 
 ## Upgrading
+
+After an Ubuntu release upgrade, `python3` is a different version and no longer
+sees the packages installed in `~/.dib7`. Move the old environment aside and
+repeat sections 2-5, including the Azure SDK requirements:
+
+```bash
+mv ~/.dib7 ~/.dib7.old
+```
 
 `requirements.txt` pins every package exactly: `ansible-core`,
 `diskimage-builder`, and the controller-side SDKs. After changing a pin, reinstall, re-apply the Fedora and/or CentOS patch if needed, and
