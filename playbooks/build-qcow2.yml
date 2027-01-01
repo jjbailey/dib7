@@ -87,6 +87,18 @@
             - "{{ image_name }}.{{ image_type }}"
             - "{{ image_name }}.log"
 
+        # Give each build its own temporary DIB image cache under build_dir so
+        # disk-image-create never writes to ~/.cache/image-create and stays off
+        # a potentially small /tmp tmpfs. Removed below once the build succeeds;
+        # cleanup-dib-build.sh removes any leftover directory from a failed or
+        # killed run.
+        - name: Create temporary DIB image cache directory
+          ansible.builtin.tempfile:
+            state: directory
+            path: "{{ build_dir }}"
+            prefix: ".dib-image-cache."
+          register: dib_image_cache_dir
+
         - name: Execute disk-image-create to build image
           ansible.builtin.command:
             cmd: >-
@@ -95,6 +107,7 @@
               -t {{ image_type }}
               -o {{ build_dir }}/{{ image_name }}.{{ image_type }}
               --image-size {{ image_size }}
+              --image-cache {{ dib_image_cache_dir.path }}
               -x -x
               --logfile {{ build_dir }}/{{ image_name }}.log
               {{ elements_base }} {{ elements_custom }}
@@ -103,6 +116,7 @@
             # Ubuntu's sudo-rs ignores bare -E, so use the repo wrapper first.
             PATH: "{{ playbook_dir }}/../libexec/dib-build:{{ path }}"
             ELEMENTS_PATH: "{{ elements_path }}"
+            DIB_IMAGE_CACHE: "{{ dib_image_cache_dir.path }}"
             DIB_RELEASE: "{{ dib_release }}"
             DIB_BLOCK_DEVICE: "{{ dib_block_device }}"
             DIB_BLOCK_DEVICE_CONFIG: "{{ dib_block_device_config }}"
@@ -172,6 +186,15 @@
         - name: Display image information
           ansible.builtin.debug:
             msg: "{{ qemu_info.stdout_lines }}"
+
+        # Remove the per-build cache once the image build has succeeded. Use
+        # become because chroot apt/dnf hooks can leave root-owned files inside
+        # the bind-mounted cache subdirectories.
+        - name: Remove temporary DIB image cache directory
+          ansible.builtin.file:
+            path: "{{ dib_image_cache_dir.path }}"
+            state: absent
+          become: true
 
         # Last task in the block, so the stamp only exists if everything above
         # it worked. convert-qcow2-to-ova.yml refuses to run without it.

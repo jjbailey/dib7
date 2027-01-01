@@ -147,3 +147,7 @@ done
 
 run_best_effort find "$dib_tmp_root" -maxdepth 1 -type d \
     \( -name 'dib_build.*' -o -name 'dib_image.*' \) -exec rm -rf {} +
+if [ -d "$build_dir" ]; then
+    run_best_effort find "$build_dir" -maxdepth 1 -type d \
+        -name '.dib-image-cache.*' -exec rm -rf {} +
+fi

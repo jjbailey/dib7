@@ -450,6 +450,82 @@ else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('finalise.d/10-sshd', result.stdout)
 
+    def test_build_uses_temporary_image_cache_and_removes_it_on_success(self):
+        fake_venv = self.directory / 'venv/bin'
+        fake_venv.mkdir(parents=True)
+        fake_home = self.directory / 'home'
+        fake_home.mkdir()
+        build_dir = self.directory / 'builds'
+        build_dir.mkdir()
+        cache_record = self.directory / 'cache-path'
+        fail_marker = self.directory / 'fail-dib'
+        fake_dib = fake_venv / 'disk-image-create'
+        fake_dib.write_text('''#!/bin/bash
+set -eu
+cli_cache=""
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--image-cache" ]; then
+        cli_cache="$2"
+        shift 2
+        continue
+    fi
+    shift
+done
+[ -n "$cli_cache" ]
+[ "$cli_cache" = "$DIB_IMAGE_CACHE" ]
+[ -d "$DIB_IMAGE_CACHE" ]
+printf '%s\n' "$DIB_IMAGE_CACHE" > "$TEST_CACHE_RECORD"
+touch "$DIB_IMAGE_CACHE/CentOS-Stream-GenericCloud-10-latest.x86_64.qcow2"
+if [ -e "$TEST_FAIL_MARKER" ]; then
+    echo "simulated failure" >&2
+    exit 1
+fi
+''')
+        fake_dib.chmod(0o755)
+        workflow = copy.deepcopy(tasks_file('build-qcow2.yml')[0]['tasks'][1])
+        keep = {'Create temporary DIB image cache directory',
+                'Execute disk-image-create to build image',
+                'Fail if disk-image-create failed',
+                'Remove temporary DIB image cache directory',
+                'Mark the build successful'}
+        workflow['block'] = [task for task in workflow['block'] if task['name'] in keep]
+        remove_task = next(t for t in workflow['block'] if t['name'] == 'Remove temporary DIB image cache directory')
+        self.assertTrue(remove_task.pop('become', False))
+        # The playbook's command sets PATH using playbook_dir/../libexec/dib-build.
+        # In the synthetic play file under self.directory, pass the real vars.
+        variables = {
+            'venv_bin': str(fake_venv), 'path': os.environ['PATH'],
+            'build_dir': str(build_dir), 'image_name': 'centos10s-base',
+            'image_arch': 'amd64', 'image_type': 'qcow2', 'image_size': '35',
+            'elements_base': 'centos', 'elements_custom': 'custom-centos',
+            'elements_path': '../elements', 'dib_release': '10-stream',
+            'dib_block_device': 'gpt', 'dib_block_device_config': '',
+            'dib_openssh_server_hardening': '0', 'image_ssh_password_auth': False,
+            'dib_bootloader_default_cmdline': '', 'dpkg_opts': '',
+            'debian_frontend': 'noninteractive', 'needrestart_mode': 'a',
+        }
+        env = {**os.environ, 'HOME': str(fake_home),
+               'DIB_IMAGE_CACHE': str(fake_home / '.cache/image-create'),
+               'TEST_CACHE_RECORD': str(cache_record),
+               'TEST_FAIL_MARKER': str(fail_marker)}
+        # Failed build: never touches ~/.cache/image-create; preserves temp cache for inspection.
+        fail_marker.touch()
+        self.assert_success(self.run_tasks([workflow], variables, env=env))
+        failed_cache = Path(cache_record.read_text().strip())
+        self.assertEqual(failed_cache.parent, build_dir)
+        self.assertTrue(failed_cache.name.startswith('.dib-image-cache.'))
+        self.assertTrue(failed_cache.is_dir())
+        self.assertFalse((fake_home / '.cache/image-create').exists())
+        # Successful build: never touches ~/.cache/image-create; deletes its temp cache.
+        fail_marker.unlink()
+        self.assert_success(self.run_tasks([workflow], variables, env=env))
+        succeeded_cache = Path(cache_record.read_text().strip())
+        self.assertEqual(succeeded_cache.parent, build_dir)
+        self.assertTrue(succeeded_cache.name.startswith('.dib-image-cache.'))
+        self.assertNotEqual(succeeded_cache, failed_cache)
+        self.assertFalse(succeeded_cache.exists())
+        self.assertFalse((fake_home / '.cache/image-create').exists())
+
 @unittest.skipUnless((VENV_BIN / 'ansible').is_file(), 'requires project Ansible venv')
 class ModuleInterpreterTests(unittest.TestCase):
     def test_modules_run_with_the_venv_python(self):
@@ -743,6 +819,37 @@ class CleanupRegressionTests(unittest.TestCase):
             self.assertIn("warning: 'pvs", result.stderr)
             self.assertIn('vgremove -f vg1', result.stdout)
             self.assertIn('losetup -d /dev/loop1', result.stdout)
+
+    def test_cleanup_removes_leftover_image_cache_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            builds = root / 'builds'
+            stale_cache = builds / '.dib-image-cache.stale123'
+            (stale_cache / 'yum').mkdir(parents=True)
+            (stale_cache / 'yum/cache.solv').write_text('cached')
+            keep_dir = builds / 'centos10s-base.d'
+            keep_dir.mkdir()
+            keep_file = builds / 'centos10s-base.qcow2'
+            keep_file.write_text('image')
+            stubs = {'pgrep': 'exit 1', 'mount': 'exit 0', 'dmsetup': 'exit 0',
+                     'vgs': 'exit 5', 'losetup': 'exit 0', 'pvs': 'exit 0'}
+            for program, body in stubs.items():
+                stub = root / program
+                stub.write_text(f'#!/bin/sh\n{body}\n')
+                stub.chmod(0o755)
+            env = {**os.environ, 'PATH': f'{tmp}:/usr/bin:/bin',
+                   'DIB_BUILD_DIR': str(builds), 'DIB_TMP_DIR': str(root / 'dib_')}
+            dry = subprocess.run(['bash', str(ROOT / 'bin/cleanup-dib-build.sh'), '--dry-run'],
+                                 env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertIn(r'.dib-image-cache.\*', dry.stdout)
+            self.assertTrue(stale_cache.is_dir())
+            real = subprocess.run(['bash', str(ROOT / 'bin/cleanup-dib-build.sh')],
+                                  env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(real.returncode, 0, real.stdout + real.stderr)
+            self.assertFalse(stale_cache.exists())
+            self.assertTrue(keep_dir.is_dir())
+            self.assertTrue(keep_file.is_file())
 
 @unittest.skipUnless((VENV_BIN / 'ansible-playbook').is_file(), 'requires project Ansible venv')
 @unittest.skipUnless((ROOT / 'local/aws-targets.sh').is_file(), 'requires private AWS wrappers')
