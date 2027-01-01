@@ -18,3 +18,10 @@ requests==2.34.2
 google-auth==2.40.1
 google-cloud-storage==3.9.0
 openstacksdk==4.7.0
+
+# Pinned for migrate-v2v, whose web service runs its playbooks from ~/.dib7:
+# community.vmware's snapshot module needs pyVmomi, and keystoneauth1 (an
+# openstacksdk dependency) must match its pin. Keep both versions in step with
+# migrate-v2v's requirements.txt.
+keystoneauth1==5.10.0
+pyvmomi==8.0.3.0.1
